@@ -1,0 +1,74 @@
+"""Runtime settings, all read from environment variables (or a local .env file)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - optional
+    load_dotenv = None
+
+ROOT = Path(__file__).resolve().parent.parent
+if load_dotenv is not None:
+    load_dotenv(ROOT / ".env")
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _database_url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        return f"sqlite:///{(ROOT / 'twiggy.db').as_posix()}"
+    # Neon / Supabase hand out postgres:// URLs; SQLAlchemy wants a driver name.
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+DATABASE_URL = _database_url()
+DATA_DIR = ROOT / "data"
+WEB_DIR = ROOT / "web"
+
+# Public URL of this deployment. The Genie agent talks to its own MCP endpoint through it.
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+PORT = int(os.getenv("PORT", "8000"))
+# MCP endpoint Genie uses; default is this process over loopback.
+AGENT_MCP_URL = os.getenv("AGENT_MCP_URL", "").strip()
+
+# Ordering rules
+CONFIRMATION_TTL_SECONDS = int(os.getenv("CONFIRMATION_TTL_SECONDS", "300"))
+HIGH_VALUE_THRESHOLD = int(os.getenv("HIGH_VALUE_THRESHOLD", "2000"))
+MAX_QUANTITY_PER_LINE = int(os.getenv("MAX_QUANTITY_PER_LINE", "20"))
+MAX_DELIVERY_KM = float(os.getenv("MAX_DELIVERY_KM", "20"))
+ENFORCE_OPEN_HOURS = _bool("ENFORCE_OPEN_HOURS", False)
+DEFAULT_BUDGET = int(os.getenv("DEFAULT_BUDGET", "500"))
+
+# ETA model: road distance = straight line * ROAD_FACTOR, rider speed in km/h.
+ROAD_FACTOR = float(os.getenv("ROAD_FACTOR", "1.3"))
+RIDER_SPEED_KMPH = float(os.getenv("RIDER_SPEED_KMPH", "25"))
+
+# Order simulator: how many real seconds one simulated minute takes.
+SIM_SECONDS_PER_MINUTE = float(os.getenv("SIM_SECONDS_PER_MINUTE", "2"))
+
+# Auth
+TOKEN_TTL_DAYS = int(os.getenv("TOKEN_TTL_DAYS", "30"))
+EVAL_TOKEN_ENABLED = _bool("EVAL_TOKEN_ENABLED", True)
+
+# LLM (any OpenAI-compatible chat completions endpoint: Groq, Gemini, OpenRouter, ...)
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
+LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+LLM_PRICE_IN_PER_M = float(os.getenv("LLM_PRICE_IN_PER_M", "0.59"))
+LLM_PRICE_OUT_PER_M = float(os.getenv("LLM_PRICE_OUT_PER_M", "0.79"))
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
+# "auto" uses the LLM when a key is set and the rules planner otherwise.
+AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()
+MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))
