@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy group order</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .wrap { max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1rem; }
+    .dish { display: grid; grid-template-columns: auto 1fr auto; gap: .6rem; align-items: center; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+    .dish:last-child { border-bottom: 0; }
+  </style>
+</head>
+<body>
+  <header class="topbar"><div class="brand"><span class="logo">T</span><span>Twiggy <b>Group order</b></span></div></header>
+  <main class="wrap">
+    <section class="panel">
+      <h1 id="title">Loading…</h1>
+      <p class="muted small" id="rules"></p>
+      <label class="small muted">Your name <input id="friend" placeholder="So your friend knows who added what" style="padding:.5rem;border:1px solid var(--line);border-radius:10px;width:100%"></label>
+      <p class="error" id="err"></p>
+    </section>
+    <section class="panel"><h2>Shared cart</h2><div id="cart"></div></section>
+    <section class="panel"><h2 id="menuTitle">Menu</h2><div id="menu"></div></section>
+  </main>
+  <script>
+    "use strict";
+    const code = new URLSearchParams(location.search).get("code");
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    $("#friend").value = localStorage.getItem("twiggy_friend") || "";
+
+    async function load() {
+      const r = await fetch(`/api/group/${encodeURIComponent(code)}`);
+      const d = await r.json();
+      if (!r.ok) { $("#title").textContent = d.message || "Link not active"; return; }
+      $("#title").textContent = `Add to ${d.host}'s order`;
+      const al = d.rules.allergens.length ? `, no ${d.rules.allergens.join(", ").replace(/_/g, " ")}` : "";
+      $("#rules").textContent = `${d.city} · ${d.rules.diet} diet${al}. Dishes that break these rules can't be added. ${d.host} places the order.`;
+      const c = d.cart;
+      $("#cart").innerHTML = c.items.length ? c.items.map((i) =>
+        `<div class="dish"><span class="dot ${i.veg_type}"></span><span>${i.quantity} × ${esc(i.name)}${i.added_by ? ` <span class="small muted">(${esc(i.added_by)})</span>` : ""}</span><span>₹${i.line_total}</span></div>`).join("")
+        + `<div class="cart-total"><span>Total</span><span>₹${c.total}</span></div>`
+        : `<p class="empty">Empty. ${esc(d.host)} needs to pick a restaurant first by adding a dish.</p>`;
+      if (!d.menu) { $("#menu").innerHTML = ""; return; }
+      $("#menuTitle").textContent = `Menu · ${d.menu.restaurant.name}`;
+      $("#menu").innerHTML = d.menu.dishes.filter((x) => x.allowed_for_you).map((x) =>
+        `<div class="dish"><span class="dot ${x.veg_type}"></span><span>${esc(x.name)}<br><span class="small muted">₹${x.price} · spice ${x.spice_level}/5${x.allergens.length ? " · " + esc(x.allergens.join(", ")) : ""}</span></span>
+         <button class="ghost" data-add="${x.id}">Add</button></div>`).join("");
+    }
+
+    document.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-add]");
+      if (!b) return;
+      const name = $("#friend").value.trim();
+      if (!name) { $("#err").textContent = "Enter your name first."; $("#friend").focus(); return; }
+      localStorage.setItem("twiggy_friend", name);
+      const r = await fetch(`/api/group/${encodeURIComponent(code)}/items`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dish_id: b.dataset.add, quantity: 1, friend_name: name }),
+      });
+      const d = await r.json();
+      $("#err").textContent = r.ok ? "" : d.message;
+      load();
+    });
+    load();
+    setInterval(load, 10000);
+  </script>
+</body>
+</html>

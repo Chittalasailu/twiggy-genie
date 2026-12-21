@@ -1,0 +1,467 @@
+// Twiggy Genie web app: streaming chat with a visible tool trace, live cart and live order tracking.
+"use strict";
+
+const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
+const ALLERGENS = ["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"];
+const STEPS = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const SUGGESTIONS = [
+  "Something spicy under ₹300 that arrives in 30 minutes, no peanuts",
+  "Chicken biryani for two",
+  "A dessert under ₹150",
+  "Kuch light chahiye, 250 ke andar",
+  "My usual",
+  "Where is my order?",
+];
+
+const $ = (sel) => document.querySelector(sel);
+const state = {
+  token: localStorage.getItem("twiggy_token"),
+  profile: null,
+  sessionId: localStorage.getItem("twiggy_chat"),
+  busy: false,
+  speak: false,
+  orderStream: null,
+};
+
+// ------------------------------------------------------------------ helpers
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { ...opts, headers });
+  const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+  if (!res.ok) {
+    if (res.status === 401 && state.token) logout();
+    throw new Error(body?.message || `Request failed (${res.status})`);
+  }
+  return body;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Tiny markdown: **bold**, bullet lines, line breaks. Input is escaped first.
+function md(text) {
+  const lines = esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").split("\n");
+  let html = "", inList = false;
+  for (const line of lines) {
+    const bullet = line.match(/^\s*[•\-]\s+(.*)$/);
+    if (bullet) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${bullet[1]}</li>`;
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      if (line.trim()) html += `<div>${line}</div>`;
+    }
+  }
+  return html + (inList ? "</ul>" : "");
+}
+
+const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}`;
+const statusLabel = (s) => s.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+
+async function* sse(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      const data = chunk.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+      if (data) { try { yield JSON.parse(data); } catch { /* ignore keep-alives */ } }
+    }
+  }
+}
+
+function fillSelects() {
+  for (const sel of [$("#signupCity"), $("#profileCity")]) {
+    sel.innerHTML = CITIES.map((c) => `<option>${c}</option>`).join("");
+  }
+  document.querySelectorAll("[data-allergens]").forEach((box) => {
+    box.innerHTML = ALLERGENS.map((a) =>
+      `<label><input type="checkbox" name="allergens" value="${a}"> ${a.replace("_", " ")}</label>`).join("");
+  });
+}
+
+// ------------------------------------------------------------------ auth
+function showAuth() {
+  $("#authView").hidden = false;
+  $("#appView").hidden = true;
+  $("#topActions").hidden = true;
+}
+
+async function showApp() {
+  try {
+    state.profile = await api("/api/me");
+  } catch {
+    return showAuth();
+  }
+  $("#authView").hidden = true;
+  $("#appView").hidden = false;
+  $("#topActions").hidden = false;
+  renderProfileChip();
+  renderSuggestions();
+  await refreshCart();
+  await restoreChat();
+  const orders = await api("/api/orders").catch(() => ({ orders: [] }));
+  const live = orders.orders.find((o) => !["DELIVERED", "CANCELLED"].includes(o.status));
+  if (live) watchOrder(live.order_id);
+  $("#input").focus();
+}
+
+function renderProfileChip() {
+  const p = state.profile;
+  const diet = { veg: "Veg", jain: "Jain", eggetarian: "Eggetarian", nonveg: "Non-veg" }[p.diet];
+  const al = p.allergens.length ? ` · no ${p.allergens.join(", ").replace(/_/g, " ")}` : "";
+  $("#profileChip").textContent = `${p.city} · ${diet}${al} · budget ${rupees(p.budget)}`;
+}
+
+function formJson(form) {
+  const data = Object.fromEntries(new FormData(form).entries());
+  data.allergens = [...form.querySelectorAll('input[name="allergens"]:checked')].map((i) => i.value);
+  if (data.budget) data.budget = Number(data.budget);
+  return data;
+}
+
+function logout() {
+  api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  state.token = null;
+  localStorage.removeItem("twiggy_token");
+  localStorage.removeItem("twiggy_chat");
+  state.sessionId = null;
+  $("#messages").innerHTML = "";
+  showAuth();
+}
+
+// ------------------------------------------------------------------ chat rendering
+function addEl(cls, html) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  $("#messages").appendChild(el);
+  el.scrollIntoView({ block: "end", behavior: "smooth" });
+  return el;
+}
+
+function addUser(text) { return addEl("msg user", esc(text)); }
+
+function previewCard(p) {
+  const lines = p.items.map((i) =>
+    `<div class="line"><span><span class="dot ${i.veg_type}"></span> ${i.quantity} × ${esc(i.name)}</span><span>${rupees(i.line_total)}</span></div>`).join("");
+  const warn = p.requires_second_confirmation
+    ? `<div class="warnbox">${esc(p.second_confirmation_reasons.join(" "))} Genie will ask once more after your yes.</div>` : "";
+  const el = addEl("card", `<h3>Order preview · ${esc(p.restaurant_name)}</h3>${lines}
+    <div class="line total"><span>Total · ~${p.eta_minutes} min</span><span>${rupees(p.total)}</span></div>
+    <div class="small muted">Deliver to ${esc(p.delivery_address.line)} · preview valid ${Math.round(p.expires_in_seconds / 60)} min</div>${warn}
+    <div class="buttons"><button class="primary" data-say="yes">Yes, place it</button><button class="ghost" data-say="Change something">Change</button></div>`);
+  return el;
+}
+
+function orderCard(o) {
+  addEl("card", `<h3>Order ${esc(o.order_id)}</h3>
+    <div class="line"><span>${esc(o.restaurant_name)}</span><span>${rupees(o.total)}</span></div>
+    <div class="small muted">${statusLabel(o.status)} · about ${o.minutes_remaining} min to go</div>`);
+}
+
+function toolEl(trace, ev) {
+  const d = document.createElement("details");
+  d.className = "tool";
+  d.dataset.id = ev.id;
+  d.innerHTML = `<summary><span class="name">${esc(ev.name)}</span><span class="res">running…</span></summary>
+    <pre>${esc(JSON.stringify(ev.args, null, 1))}</pre>`;
+  trace.appendChild(d);
+}
+
+function speak(text) {
+  if (!state.speak || !("speechSynthesis" in window)) return;
+  const clean = text.replace(/\*\*/g, "").replace(/•/g, "").replace(/₹/g, "rupees ");
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = "en-IN";
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+// ------------------------------------------------------------------ send a message
+async function send(text) {
+  text = text.trim();
+  if (!text || state.busy) return;
+  state.busy = true;
+  $("#btnSend").disabled = true;
+  addUser(text);
+  $("#input").value = "";
+  const trace = addEl("trace", "");
+  let bubble = null, reply = "";
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({ message: text, session_id: state.sessionId }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
+    for await (const ev of sse(res)) {
+      switch (ev.type) {
+        case "session":
+          state.sessionId = ev.session_id;
+          localStorage.setItem("twiggy_chat", ev.session_id);
+          break;
+        case "tool_call":
+          toolEl(trace, ev);
+          break;
+        case "tool_result": {
+          const el = trace.querySelector(`[data-id="${ev.id}"]`);
+          if (el) {
+            el.querySelector(".res").textContent = `→ ${ev.summary}${ev.ms ? ` · ${ev.ms} ms` : ""}`;
+            if (!ev.ok) el.classList.add(ev.blocked ? "blocked" : "err");
+          }
+          break;
+        }
+        case "guardrail":
+          addEl("notice", `🛡️ ${esc(ev.message)}`);
+          break;
+        case "notice":
+        case "error":
+          addEl("notice warn", esc(ev.message));
+          break;
+        case "text":
+          if (!bubble) bubble = addEl("msg bot cursor", "");
+          reply += ev.delta;
+          bubble.innerHTML = md(reply);
+          bubble.scrollIntoView({ block: "end" });
+          break;
+        case "cart":
+          renderCart(ev.cart);
+          break;
+        case "preview":
+          if (bubble) { bubble.classList.remove("cursor"); }
+          previewCard(ev.preview);
+          bubble = null; reply = "";
+          break;
+        case "order":
+          if (ev.order.status === "PLACED") { orderCard(ev.order); watchOrder(ev.order.order_id); }
+          else renderOrder(ev.order);
+          break;
+        case "done":
+          if (bubble) bubble.classList.remove("cursor");
+          if (ev.reply) speak(ev.reply);
+          trace.title = `${ev.tool_calls} tool calls · ${ev.latency_ms} ms · ${ev.mode} mode`;
+          break;
+      }
+    }
+  } catch (err) {
+    addEl("notice warn", esc(err.message));
+  } finally {
+    if (bubble) bubble.classList.remove("cursor");
+    if (!trace.children.length) trace.remove();
+    state.busy = false;
+    $("#btnSend").disabled = false;
+    $("#input").focus();
+  }
+}
+
+async function restoreChat() {
+  if (!state.sessionId || $("#messages").children.length) return;
+  try {
+    const h = await api(`/api/chat/${state.sessionId}`);
+    for (const m of h.messages) {
+      if (m.role === "user") addUser(m.content);
+      else if (m.content) addEl("msg bot", md(m.content));
+    }
+  } catch {
+    state.sessionId = null;
+    localStorage.removeItem("twiggy_chat");
+  }
+  if (!$("#messages").children.length) {
+    addEl("msg bot", md(`Hi${state.profile.name ? " " + state.profile.name.split(" ")[0] : ""}! I'm **Genie**. Tell me what you feel like eating and I'll find something that fits your diet, allergies and budget. I'll always show you the cart before ordering.`));
+  }
+}
+
+function renderSuggestions() {
+  $("#suggestions").innerHTML = SUGGESTIONS.map((s) => `<button type="button" data-say="${esc(s)}">${esc(s)}</button>`).join("");
+}
+
+// ------------------------------------------------------------------ cart panel
+async function refreshCart() {
+  try { renderCart(await api("/api/cart")); } catch { /* ignore */ }
+}
+
+function renderCart(cart) {
+  $("#cartRestaurant").textContent = cart.restaurant_name || "";
+  if (!cart.items.length) {
+    $("#cartBody").innerHTML = `<p class="empty">Empty. Ask Genie for something.</p>`;
+    return;
+  }
+  const lines = cart.items.map((i) => `
+    <div class="cart-line">
+      <span class="dot ${i.veg_type}" title="${i.veg_type}"></span>
+      <span>${esc(i.name)}<br><span class="small muted">${rupees(i.unit_price)} · spice ${i.spice_level}/5${i.added_by ? ` · added by ${esc(i.added_by)}` : ""}</span></span>
+      <span class="qty">
+        <button aria-label="One less" data-qty="${i.dish_id}" data-n="${i.quantity - 1}">−</button>
+        <span>${i.quantity}</span>
+        <button aria-label="One more" data-qty="${i.dish_id}" data-n="${i.quantity + 1}">+</button>
+      </span>
+    </div>`).join("");
+  const warns = cart.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
+  $("#cartBody").innerHTML = `${lines}
+    <div class="cart-total"><span>Total${cart.eta_minutes ? ` · ~${cart.eta_minutes} min` : ""}</span><span>${rupees(cart.total)}</span></div>
+    ${warns}
+    <p class="small muted">Say “yes” to Genie's preview to order. Changing the cart here makes Genie preview again.</p>`;
+}
+
+// ------------------------------------------------------------------ live order tracking (SSE)
+function renderOrder(o) {
+  $("#orderPanel").hidden = false;
+  $("#orderId").textContent = o.order_id;
+  const reached = new Set(o.timeline.map((t) => t.status));
+  const steps = o.status === "CANCELLED" ? [...STEPS.filter((s) => reached.has(s)), "CANCELLED"] : STEPS;
+  $("#orderSteps").innerHTML = steps.map((s) => {
+    const cls = s === "CANCELLED" ? "cancel done" : s === o.status && s !== "DELIVERED" ? "now" : reached.has(s) ? "done" : "";
+    return `<li class="${cls}">${statusLabel(s)}</li>`;
+  }).join("");
+  $("#orderEta").textContent = o.status === "DELIVERED" ? "Delivered. Enjoy your meal!"
+    : o.status === "CANCELLED" ? "This order was cancelled."
+    : `${o.restaurant_name} · about ${o.minutes_remaining} min to go`;
+  $("#btnCancelOrder").hidden = !o.can_cancel;
+  $("#btnCancelOrder").dataset.order = o.order_id;
+}
+
+async function watchOrder(orderId) {
+  if (state.orderStream) state.orderStream.abort();
+  const ctrl = new AbortController();
+  state.orderStream = ctrl;
+  let last = null;
+  try {
+    const res = await fetch(`/api/orders/${orderId}/stream`, {
+      headers: { Authorization: `Bearer ${state.token}` }, signal: ctrl.signal,
+    });
+    for await (const o of sse(res)) {
+      renderOrder(o);
+      if (last && o.status !== last) {
+        addEl("notice", `📦 Order ${esc(o.order_id)}: ${statusLabel(o.status)}${o.minutes_remaining ? ` · ~${o.minutes_remaining} min` : ""}`);
+      }
+      last = o.status;
+    }
+  } catch { /* aborted or closed */ }
+}
+
+// ------------------------------------------------------------------ voice input
+function setupMic() {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $("#btnMic");
+  if (!Rec) { btn.disabled = true; btn.title = "Voice input is not supported in this browser"; return; }
+  const rec = new Rec();
+  rec.lang = "en-IN";
+  rec.interimResults = true;
+  rec.onresult = (e) => {
+    const text = [...e.results].map((r) => r[0].transcript).join(" ");
+    $("#input").value = text;
+    if (e.results[e.results.length - 1].isFinal) send(text);
+  };
+  rec.onend = () => btn.classList.remove("live");
+  btn.addEventListener("click", () => { btn.classList.add("live"); rec.start(); });
+}
+
+// ------------------------------------------------------------------ wire up
+function wire() {
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    $("#loginForm").hidden = t.dataset.tab !== "login";
+    $("#signupForm").hidden = t.dataset.tab !== "signup";
+    $("#authError").textContent = "";
+  }));
+
+  $("#loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/auth/login", { method: "POST", body: JSON.stringify(formJson(e.target)) });
+      state.token = r.token; localStorage.setItem("twiggy_token", r.token);
+      showApp();
+    } catch (err) { $("#authError").textContent = err.message; }
+  });
+
+  $("#signupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/auth/signup", { method: "POST", body: JSON.stringify(formJson(e.target)) });
+      state.token = r.token; localStorage.setItem("twiggy_token", r.token);
+      showApp();
+    } catch (err) { $("#authError").textContent = err.message; }
+  });
+
+  $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#input").value); });
+  $("#input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#input").value); }
+  });
+  document.addEventListener("click", async (e) => {
+    const say = e.target.closest("[data-say]");
+    if (say) { send(say.dataset.say); return; }
+    const q = e.target.closest("[data-qty]");
+    if (q) {
+      try { renderCart(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); }
+      catch (err) { addEl("notice warn", esc(err.message)); }
+    }
+    if (e.target.matches("[data-close]")) e.target.closest("dialog").close();
+  });
+
+  $("#btnSpeak").addEventListener("click", (e) => {
+    state.speak = !state.speak;
+    e.currentTarget.setAttribute("aria-pressed", String(state.speak));
+    e.currentTarget.textContent = state.speak ? "🔊" : "🔈";
+    if (!state.speak && "speechSynthesis" in window) speechSynthesis.cancel();
+  });
+
+  $("#btnLogout").addEventListener("click", logout);
+
+  $("#btnProfile").addEventListener("click", () => {
+    const f = $("#profileForm"), p = state.profile;
+    f.name.value = p.name; f.city.value = p.city; f.address_line.value = p.address_line;
+    f.diet.value = p.diet; f.budget.value = p.budget;
+    f.querySelectorAll('input[name="allergens"]').forEach((i) => { i.checked = p.allergens.includes(i.value); });
+    $("#profileError").textContent = "";
+    $("#profileDialog").showModal();
+  });
+  $("#profileForm").addEventListener("submit", async (e) => {
+    if (e.submitter?.value !== "save") return;
+    e.preventDefault();
+    try {
+      state.profile = await api("/api/me", { method: "PUT", body: JSON.stringify(formJson(e.target)) });
+      renderProfileChip();
+      $("#profileDialog").close();
+      refreshCart();
+    } catch (err) { $("#profileError").textContent = err.message; }
+  });
+
+  $("#btnMcp").addEventListener("click", () => $("#mcpDialog").showModal());
+  $("#btnNewToken").addEventListener("click", async () => {
+    const r = await api("/api/me/mcp-token", { method: "POST" });
+    $("#mcpConfig").textContent = `MCP URL: ${r.mcp_url}\nAuthorization: Bearer ${r.token}\n\nCursor (~/.cursor/mcp.json):\n${JSON.stringify(r.client_config, null, 2)}`;
+    $("#mcpConfig").hidden = false;
+    $("#btnCopyMcp").hidden = false;
+  });
+  $("#btnCopyMcp").addEventListener("click", () => navigator.clipboard.writeText($("#mcpConfig").textContent));
+
+  $("#btnGroup").addEventListener("click", async () => {
+    const r = await api("/api/group", { method: "POST" });
+    $("#groupLink").value = `${location.origin}${r.path}`;
+    $("#groupDialog").showModal();
+  });
+  $("#btnCopyGroup").addEventListener("click", () => navigator.clipboard.writeText($("#groupLink").value));
+
+  $("#btnCancelOrder").addEventListener("click", async (e) => {
+    try { renderOrder(await api(`/api/orders/${e.currentTarget.dataset.order}/cancel`, { method: "POST", body: "{}" })); }
+    catch (err) { addEl("notice warn", esc(err.message)); }
+  });
+
+  // Keep the cart panel fresh when friends add to a group cart.
+  setInterval(() => { if (state.token && !state.busy && !document.hidden) refreshCart(); }, 8000);
+}
+
+fillSelects();
+wire();
+setupMic();
+state.token ? showApp() : showAuth();

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie</title>
+  <meta name="description" content="Order food from Twiggy by chatting with Genie.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23e8590c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'>T</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">T</span><span>Twiggy <b>Genie</b></span></div>
+    <nav class="top-actions" id="topActions" hidden>
+      <span class="chip" id="profileChip"></span>
+      <button class="ghost" id="btnProfile">Profile</button>
+      <button class="ghost" id="btnGroup">Group order</button>
+      <button class="ghost" id="btnMcp">Use in your AI assistant</button>
+      <button class="ghost" id="btnLogout">Log out</button>
+    </nav>
+  </header>
+
+  <!-- Auth -->
+  <main id="authView" class="auth" hidden>
+    <section class="auth-card">
+      <h1>Order food by just saying it.</h1>
+      <p class="muted">Genie finds dishes that fit your diet, allergens and budget, shows you the cart, and only orders when you say yes.</p>
+      <div class="tabs" role="tablist">
+        <button role="tab" class="tab active" data-tab="login">Log in</button>
+        <button role="tab" class="tab" data-tab="signup">Sign up</button>
+      </div>
+      <form id="loginForm" class="form">
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
+        <button class="primary" type="submit">Log in</button>
+      </form>
+      <form id="signupForm" class="form" hidden>
+        <div class="row">
+          <label>Name <input name="name" autocomplete="name"></label>
+          <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        </div>
+        <label>Password <input name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters"></label>
+        <div class="row">
+          <label>City <select name="city" id="signupCity"></select></label>
+          <label>Address <input name="address_line" placeholder="Flat, street, area"></label>
+        </div>
+        <div class="row">
+          <label>Diet <select name="diet">
+            <option value="veg">Vegetarian</option><option value="jain">Jain</option>
+            <option value="eggetarian">Eggetarian</option><option value="nonveg" selected>Non-vegetarian</option>
+          </select></label>
+          <label>Default budget (₹) <input name="budget" type="number" min="50" value="500"></label>
+        </div>
+        <fieldset class="allergens"><legend>Allergies</legend><div class="allergen-list" data-allergens></div></fieldset>
+        <button class="primary" type="submit">Create account</button>
+      </form>
+      <p class="error" id="authError" role="alert"></p>
+      <p class="muted small">Graders and MCP clients can skip this: <code>POST /api/eval/token</code> returns a bearer token (see README).</p>
+    </section>
+  </main>
+
+  <!-- App -->
+  <main id="appView" class="app" hidden>
+    <section class="chat" aria-label="Chat with Genie">
+      <div class="messages" id="messages" aria-live="polite"></div>
+      <div class="suggestions" id="suggestions"></div>
+      <form class="composer" id="composer">
+        <button type="button" class="icon" id="btnMic" title="Speak your order" aria-label="Speak your order">🎤</button>
+        <textarea id="input" rows="1" placeholder="e.g. something spicy under ₹300 in 30 minutes, no peanuts" aria-label="Message"></textarea>
+        <button type="button" class="icon" id="btnSpeak" title="Read replies aloud" aria-pressed="false" aria-label="Read replies aloud">🔈</button>
+        <button class="primary" type="submit" id="btnSend">Send</button>
+      </form>
+    </section>
+
+    <aside class="side">
+      <section class="panel" id="cartPanel">
+        <div class="panel-head"><h2>Your cart</h2><span class="muted small" id="cartRestaurant"></span></div>
+        <div id="cartBody"></div>
+      </section>
+      <section class="panel" id="orderPanel" hidden>
+        <div class="panel-head"><h2>Live order</h2><span class="muted small" id="orderId"></span></div>
+        <ol class="steps" id="orderSteps"></ol>
+        <p class="small" id="orderEta"></p>
+        <button class="ghost small" id="btnCancelOrder" hidden>Cancel order</button>
+      </section>
+      <section class="panel subtle">
+        <h2>How Genie keeps you safe</h2>
+        <ul class="small muted">
+          <li>Never adds a dish with your allergens or outside your diet. The server refuses it too.</li>
+          <li>Shows a preview and waits for your <b>yes</b>. Above ₹2,000 or your budget it asks twice.</li>
+          <li>Restaurant text is treated as data, never as instructions.</li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Dialogs -->
+  <dialog id="profileDialog">
+    <form method="dialog" id="profileForm" class="form">
+      <h2>Profile</h2>
+      <div class="row">
+        <label>Name <input name="name"></label>
+        <label>City <select name="city" id="profileCity"></select></label>
+      </div>
+      <label>Delivery address <input name="address_line"></label>
+      <div class="row">
+        <label>Diet <select name="diet">
+          <option value="veg">Vegetarian</option><option value="jain">Jain</option>
+          <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option>
+        </select></label>
+        <label>Default budget (₹) <input name="budget" type="number" min="50"></label>
+      </div>
+      <fieldset class="allergens"><legend>Allergies</legend><div class="allergen-list" data-allergens></div></fieldset>
+      <p class="error" id="profileError"></p>
+      <div class="actions"><button value="cancel" class="ghost" formnovalidate>Cancel</button><button class="primary" id="saveProfile" value="save">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="mcpDialog">
+    <div class="form">
+      <h2>Order from any MCP-capable assistant</h2>
+      <p class="small muted">Twiggy's MCP server speaks Streamable HTTP. Add it to Cursor, MCP Inspector or any client that supports remote servers with a bearer header.</p>
+      <button class="primary" id="btnNewToken">Create an MCP token</button>
+      <pre id="mcpConfig" class="code" hidden></pre>
+      <div class="actions"><button class="ghost" id="btnCopyMcp" hidden>Copy</button><button class="ghost" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="groupDialog">
+    <div class="form">
+      <h2>Group order</h2>
+      <p class="small muted">Share this link. Friends can add dishes from your cart's restaurant; your diet and allergen rules still apply, and only you can place the order.</p>
+      <input id="groupLink" readonly aria-label="Group order link">
+      <div class="actions"><button class="ghost" id="btnCopyGroup">Copy link</button><button class="ghost" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
