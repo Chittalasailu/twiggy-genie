@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 _TMP = tempfile.mkdtemp(prefix="twiggy-test-")
-os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMP, 'test.db').as_posix()}"
+# TEST_DATABASE_URL runs the suite against Postgres (an empty database); default is a throwaway SQLite file.
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{Path(_TMP, 'test.db').as_posix()}"
 os.environ["AGENT_MODE"] = "rules"
 os.environ["SIM_SECONDS_PER_MINUTE"] = "0.05"
 os.environ.pop("LLM_API_KEY", None)
