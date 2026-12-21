@@ -99,7 +99,9 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-iydn.onrender.com
 Or run `npx @modelcontextprotocol/inspector`, pick *Streamable HTTP*, paste the URL, and add the
 `Authorization` header under Authentication.
 
-**Cursor** (`~/.cursor/mcp.json`), and any client that takes a remote URL plus headers:
+**Cursor** (`~/.cursor/mcp.json`), and any client that takes a remote URL plus headers. Checked with Cursor
+3.35.11 against the live URL: it connected over Streamable HTTP and listed all 12 tools with their input and
+output schemas and the server's ordering instructions.
 
 ```json
 {
