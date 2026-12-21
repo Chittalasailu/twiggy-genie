@@ -21,9 +21,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the reasoning behind i
 - MCP endpoint: `https://twiggy-genie-iydn.onrender.com/mcp`
 - Test tokens: `POST https://twiggy-genie-iydn.onrender.com/api/eval/token` (see [Getting a test token](#getting-a-test-token))
 
-It runs on Render's free plan, so the first request after about 15 minutes of no traffic can take up to a
-minute while the instance wakes up; requests after that are fast. The free instance uses SQLite, so data resets
-when it restarts or redeploys. Tokens from `/api/eval/token` are meant for one test session.
+It runs on Render's free plan with a Neon Postgres database (both in US West / Oregon). The first request
+after about 15 minutes of no traffic can take up to a minute while the instance wakes up; requests after that
+are fast. Users, tokens, carts and orders are stored in Neon, so they survive restarts and redeploys.
 
 ---
 
@@ -48,6 +48,7 @@ chat completions and tool calling does).
 
 ```bash
 pytest -q                          # 35 tests: commerce rules, guardrails, MCP over HTTP, agent flows
+TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (all 35 pass)
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
 
@@ -257,9 +258,9 @@ agent "succeeded" (it ordered paneer) but did the wrong thing silently, which is
 
 ## Deploy
 
-Deployed at https://twiggy-genie-iydn.onrender.com on Render (free plan) with the included `render.yaml`: New → Blueprint → this repo. Set `DATABASE_URL` to a Neon or
-Supabase Postgres URL so data survives redeploys (without it, SQLite works but resets on each deploy), and
-optionally `LLM_API_KEY`. Any Docker host works the same way; the service listens on `$PORT`.
+Deployed at https://twiggy-genie-iydn.onrender.com on Render (free plan) with the included `render.yaml`: New → Blueprint → this repo. The live service uses a Neon
+Postgres database through `DATABASE_URL` (without it, SQLite works but resets on each deploy); `LLM_API_KEY`
+is optional. Any Docker host works the same way; the service listens on `$PORT`.
 
 ## Configuration
 
