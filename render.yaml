@@ -1,0 +1,18 @@
+# One-click deploy on Render: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL        # Neon/Supabase Postgres URL; leave unset for SQLite (resets on redeploy)
+        sync: false
+      - key: LLM_API_KEY         # Groq or Gemini key; unset = rules planner
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: llama-3.3-70b-versatile
+      - key: SIM_SECONDS_PER_MINUTE
+        value: "2"
