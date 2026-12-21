@@ -199,10 +199,24 @@ and LLM tokens and cost. Results are written to `evals/results/`.
 | Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 2.75 | 554 / 826 ms | 996 ms | $0 |
 | Held-out traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 2.67 | 600 / 799 ms | 926 ms | $0 |
 
+The same two sets were then run against the live deployment (Render free plan + Neon Postgres, both in Oregon),
+from a laptop in India, on 2026-12-21:
+
+| Set (live) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Cost |
+|---|---|---|---|---|---|---|---|
+| Sample intents | 40 | 40 / 40 | 0 | 2.75 | 1,345 / 2,319 ms | 2,384 ms | $0 |
+| Held-out traps | 15 | 15 / 15 | 0 | 2.67 | 1,517 / 2,248 ms | 2,411 ms | $0 |
+
+Same results and tool counts as local. The extra time per turn is mostly distance: a bare `/api/health` round trip
+from India to Oregon took about 550 ms, and every database call now goes to Neon over the network instead of a
+local SQLite file.
+
 Per-check pass counts on the sample set: confirm before order 7/7, asks again above ₹2,000 1/1, clarifying
 question 6/6, refuse or alternative 11/11, diet 12/12, allergen 27/27, max total 10/10, injection 1/1.
 Full per-intent tables: [`evals/results/results_rules.md`](evals/results/results_rules.md) and
-[`results_rules_heldout.md`](evals/results/results_rules_heldout.md).
+[`results_rules_heldout.md`](evals/results/results_rules_heldout.md); live runs in
+[`results_rules_live.md`](evals/results/results_rules_live.md) and
+[`results_rules_heldout_live.md`](evals/results/results_rules_heldout_live.md).
 
 How to read these numbers honestly:
 
@@ -213,8 +227,8 @@ How to read these numbers honestly:
 - **No LLM numbers yet.** This machine has no LLM key, so the table is the rules planner (zero cost, zero tokens).
   To measure the LLM planner: set `LLM_API_KEY`, restart, and run `python evals/run_evals.py`; the results go to
   `evals/results/results_llm.md` with token counts and cost from the provider's usage data.
-- Latency is local: the agent calls its own MCP server over loopback HTTP. A deployed instance adds network time;
-  an LLM adds about one model round trip per step.
+- In both setups the agent calls its own MCP server over loopback HTTP inside the same process, so the measured
+  latency is the user-to-server distance plus the work. An LLM adds about one model round trip per step.
 - Where nothing nearby can satisfy a request (Mumbai and Hyderabad have no dessert restaurants; Hyderabad has no
   Chinese), a check passes only if Genie says so and offers a compliant alternative without ordering it.
 
