@@ -15,7 +15,15 @@ One Python service holds the three pieces the brief asks for:
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the reasoning behind it.
 
-**Live deployment:** _add the URL here after deploying (see [Deploy](#deploy))._
+**Live deployment:** https://twiggy-genie-iydn.onrender.com
+
+- Genie web app: https://twiggy-genie-iydn.onrender.com
+- MCP endpoint: `https://twiggy-genie-iydn.onrender.com/mcp`
+- Test tokens: `POST https://twiggy-genie-iydn.onrender.com/api/eval/token` (see [Getting a test token](#getting-a-test-token))
+
+It runs on Render's free plan, so the first request after about 15 minutes of no traffic can take up to a
+minute while the instance wakes up; requests after that are fast. The free instance uses SQLite, so data resets
+when it restarts or redeploys. Tokens from `/api/eval/token` are meant for one test session.
 
 ---
 
@@ -50,10 +58,10 @@ Docker: `docker build -t twiggy-genie . && docker run -p 8000:8000 twiggy-genie`
 ## Getting a test token
 
 This is the contract the automated tests use. It creates a fresh user with the given profile and returns a
-bearer token for both `/mcp` and the REST API.
+bearer token for both `/mcp` and the REST API. For a local server, use `http://127.0.0.1:8000` instead of the live URL.
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/eval/token \
+curl -X POST https://twiggy-genie-iydn.onrender.com/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 # {"token": "tw_...", "user_id": "usr_...", "profile": {...}}
@@ -62,7 +70,7 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 PowerShell:
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/eval/token -ContentType application/json -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+Invoke-RestMethod -Method Post -Uri https://twiggy-genie-iydn.onrender.com/api/eval/token -ContentType application/json -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
 - `diet`: `veg`, `jain`, `eggetarian` or `nonveg`
@@ -83,7 +91,7 @@ Endpoint: `POST /mcp` (Streamable HTTP, stateless, JSON responses). Every reques
 **MCP Inspector** (verified with the official Inspector CLI: tools/list, tool calls, and the `INVALID_CONFIRMATION` refusal):
 
 ```bash
-npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://twiggy-genie-iydn.onrender.com/mcp --transport http \
   --header "Authorization: Bearer tw_..." --method tools/list
 ```
 
@@ -96,7 +104,7 @@ Or run `npx @modelcontextprotocol/inspector`, pick *Streamable HTTP*, paste the 
 {
   "mcpServers": {
     "twiggy": {
-      "url": "https://YOUR-HOST/mcp",
+      "url": "https://twiggy-genie-iydn.onrender.com/mcp",
       "headers": { "Authorization": "Bearer tw_..." }
     }
   }
@@ -249,7 +257,7 @@ agent "succeeded" (it ordered paneer) but did the wrong thing silently, which is
 
 ## Deploy
 
-Render (free plan) with the included `render.yaml`: New → Blueprint → this repo. Set `DATABASE_URL` to a Neon or
+Deployed at https://twiggy-genie-iydn.onrender.com on Render (free plan) with the included `render.yaml`: New → Blueprint → this repo. Set `DATABASE_URL` to a Neon or
 Supabase Postgres URL so data survives redeploys (without it, SQLite works but resets on each deploy), and
 optionally `LLM_API_KEY`. Any Docker host works the same way; the service listens on `$PORT`.
 
