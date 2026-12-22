@@ -101,7 +101,11 @@ Or run `npx @modelcontextprotocol/inspector`, pick *Streamable HTTP*, paste the 
 
 **Cursor** (`~/.cursor/mcp.json`), and any client that takes a remote URL plus headers. Checked with Cursor
 3.35.11 against the live URL: it connected over Streamable HTTP and listed all 12 tools with their input and
-output schemas and the server's ordering instructions.
+output schemas and the server's ordering instructions. An end-to-end chat order also went through. The prompt
+was "find me something spicy and vegetarian under ₹300", and Cursor's agent called `search_restaurants` with
+`veg_only`, `max_price` and `min_spice`. It then called `add_to_cart` and `preview_order`, showed the preview,
+and called `place_order` with the confirmation id only after the user replied "yes". The result was
+order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/orders` on the live server.
 
 ```json
 {
