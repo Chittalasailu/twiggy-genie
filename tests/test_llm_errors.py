@@ -51,3 +51,49 @@ def test_breaker_closes_after_the_cooldown(monkeypatch):
     with pytest.raises(llm.LlmError) as exc:
         _call()
     assert "paused" not in str(exc.value)  # it tried the provider again
+
+
+def _fake_provider(monkeypatch, behaviour):
+    """behaviour: model -> "ok" | "fail" | "fail_after_text". Records which models were called."""
+    called = []
+
+    async def fake_once(model, messages, tools, on_text):
+        called.append(model)
+        if behaviour[model] == "fail_after_text":
+            await on_text("Looking")
+            raise llm.LlmError("stream dropped")
+        if behaviour[model] == "fail":
+            raise llm.LlmError("HTTP 503: overloaded")
+        return llm.LlmReply(content="ok", input_tokens=1000, output_tokens=100, model=model,
+                            cost_usd=llm.cost_usd(1000, 100, model))
+
+    monkeypatch.setattr(llm, "_stream_once", fake_once)
+    return called
+
+
+def test_overloaded_model_falls_through_to_the_next(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODEL", "big")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", ["lite"])
+    monkeypatch.setattr(config, "LLM_COOLDOWN_SECONDS", 60.0)
+    called = _fake_provider(monkeypatch, {"big": "fail", "lite": "ok"})
+    reply = _call()
+    assert reply.model == "lite" and called == ["big", "lite"]
+    assert llm.llm_paused_for() == 0  # lite is still available
+    called.clear()
+    assert _call().model == "lite" and called == ["lite"]  # big is skipped while paused
+
+
+def test_no_second_model_after_text_reached_the_user(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODEL", "big")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", ["lite"])
+    called = _fake_provider(monkeypatch, {"big": "fail_after_text", "lite": "ok"})
+    with pytest.raises(llm.LlmError):
+        _call()
+    assert called == ["big"]
+
+
+def test_cost_uses_the_price_of_the_model_that_answered(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODEL_PRICES", {"big": (1.0, 10.0), "lite": (0.1, 1.0)})
+    assert llm.cost_usd(1_000_000, 100_000, "big") == pytest.approx(2.0)
+    assert llm.cost_usd(1_000_000, 100_000, "lite") == pytest.approx(0.2)
+    assert config._model_prices("a=0.3/2.5, b=1.5/7.5") == {"a": (0.3, 2.5), "b": (1.5, 7.5)}

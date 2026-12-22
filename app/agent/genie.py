@@ -28,7 +28,7 @@ from ..db import session_scope
 from ..guardrails import check_dish, diet_label
 from ..models import ChatSession, Dish, Restaurant, User, utcnow
 from ..security import new_id
-from .llm import LlmError, cost_usd, llm_enabled, openai_tools, parse_args, stream_chat
+from .llm import LlmError, llm_enabled, openai_tools, parse_args, stream_chat
 from .mcp_client import McpTools, ToolResult
 from .parser import Parsed, catalog_vocab, parse
 
@@ -102,6 +102,8 @@ class Turn:
         self.texts: list[str] = []
         self.input_tokens = 0
         self.output_tokens = 0
+        self.cost_usd = 0.0
+        self.llm_models: list[str] = []  # models that answered this turn, in order
         self.blocked: list[str] = []
         self.prior_pending: Optional[dict] = None
         self._n = 0
@@ -286,7 +288,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
         "type": "done", "session_id": sid, "outcome": outcome, "mode": mode, "tool_calls": tool_calls,
         "blocked_calls": blocked, "latency_ms": latency_ms, "input_tokens": turn.input_tokens,
         "output_tokens": turn.output_tokens,
-        "cost_usd": round(cost_usd(turn.input_tokens, turn.output_tokens), 6) if mode == "llm" else 0.0,
+        "cost_usd": round(turn.cost_usd, 6) if mode == "llm" else 0.0, "llm_models": turn.llm_models,
         "awaiting": (state.get("pending") or {}).get("stage"), "reply": reply,
     }
     await emit(summary)
@@ -977,6 +979,9 @@ async def plan_llm(turn: Turn) -> None:
     for _ in range(config.MAX_AGENT_STEPS):
         reply = await stream_chat(messages, tools, on_text)
         turn.input_tokens += reply.input_tokens
+        turn.cost_usd += reply.cost_usd
+        if reply.model and reply.model not in turn.llm_models:
+            turn.llm_models.append(reply.model)
         turn.output_tokens += reply.output_tokens
         if reply.content:
             turn.texts.append(reply.content)

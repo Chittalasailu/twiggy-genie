@@ -66,8 +66,24 @@ EVAL_TOKEN_ENABLED = _bool("EVAL_TOKEN_ENABLED", True)
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
+# Tried in order after LLM_MODEL when it is overloaded, rate-limited or down (comma-separated).
+LLM_FALLBACK_MODELS = [m.strip() for m in os.getenv("LLM_FALLBACK_MODELS", "").split(",") if m.strip()]
 LLM_PRICE_IN_PER_M = float(os.getenv("LLM_PRICE_IN_PER_M", "0.33"))
 LLM_PRICE_OUT_PER_M = float(os.getenv("LLM_PRICE_OUT_PER_M", "0.71"))
+
+
+def _model_prices(raw: str) -> dict[str, tuple[float, float]]:
+    """'model=in/out,model2=in/out' in USD per 1M tokens; models not listed use the two prices above."""
+    out = {}
+    for part in raw.split(","):
+        if "=" in part and "/" in part:
+            name, prices = part.split("=", 1)
+            p_in, p_out = prices.split("/", 1)
+            out[name.strip()] = (float(p_in), float(p_out))
+    return out
+
+
+LLM_MODEL_PRICES = _model_prices(os.getenv("LLM_MODEL_PRICES", ""))
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))  # longest wait between streamed chunks
 LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip the LLM this long after a failure
 # "auto" uses the LLM when a key is set and the rules planner otherwise.

@@ -17,30 +17,44 @@ class LlmReply:
     tool_calls: list[dict] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
+    model: str = ""
+    cost_usd: float = 0.0
 
 
 class LlmError(RuntimeError):
     pass
 
 
-# Circuit breaker: after a failed call the provider is skipped for LLM_COOLDOWN_SECONDS, so a provider outage
-# costs one slow turn, not one slow turn per message. Genie answers with the rules planner meanwhile.
-_paused_until = 0.0
+# Model fallback plus a circuit breaker per model. Models are tried in order (LLM_MODEL, then
+# LLM_FALLBACK_MODELS). A model that fails (overloaded, rate-limited, timed out, unknown) is skipped for
+# LLM_COOLDOWN_SECONDS, so one bad model costs one slow call, not one per message. When every model is
+# paused or failing, LlmError reaches Genie, which answers with the rules planner.
+_paused_until: dict[str, float] = {}
+
+
+def models() -> list[str]:
+    out = []
+    for m in [config.LLM_MODEL, *config.LLM_FALLBACK_MODELS]:
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def _model_paused_for(model: str) -> float:
+    return max(0.0, _paused_until.get(model, 0.0) - time.monotonic())
 
 
 def llm_paused_for() -> float:
-    """Seconds left before the LLM is tried again (0 when it is available)."""
-    return max(0.0, _paused_until - time.monotonic())
+    """Seconds until some model can be tried again (0 when at least one is available)."""
+    return min(_model_paused_for(m) for m in models())
 
 
-def _trip() -> None:
-    global _paused_until
-    _paused_until = time.monotonic() + config.LLM_COOLDOWN_SECONDS
+def _trip(model: str) -> None:
+    _paused_until[model] = time.monotonic() + config.LLM_COOLDOWN_SECONDS
 
 
 def reset_breaker() -> None:
-    global _paused_until
-    _paused_until = 0.0
+    _paused_until.clear()
 
 
 def llm_enabled() -> bool:
@@ -51,14 +65,42 @@ def llm_enabled() -> bool:
     return bool(config.LLM_API_KEY)
 
 
-def cost_usd(input_tokens: int, output_tokens: int) -> float:
-    return input_tokens / 1e6 * config.LLM_PRICE_IN_PER_M + output_tokens / 1e6 * config.LLM_PRICE_OUT_PER_M
+def _prices(model: str) -> tuple[float, float]:
+    return config.LLM_MODEL_PRICES.get(model, (config.LLM_PRICE_IN_PER_M, config.LLM_PRICE_OUT_PER_M))
+
+
+def cost_usd(input_tokens: int, output_tokens: int, model: str = "") -> float:
+    price_in, price_out = _prices(model or config.LLM_MODEL)
+    return input_tokens / 1e6 * price_in + output_tokens / 1e6 * price_out
 
 
 async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmReply:
-    """Stream one completion. Calls `await on_text(delta)` for content tokens; returns the full reply."""
+    """Stream one completion from the first model that answers. Calls `await on_text(delta)` for content
+    tokens; returns the full reply. Falls through to the next model only if nothing was streamed yet."""
+    available = [m for m in models() if not _model_paused_for(m)]
+    if not available:
+        raise LlmError(f"LLM paused for {llm_paused_for():.0f}s after recent failures of every model")
+    errors = []
+    for model in available:
+        streamed = {"any": False}
+
+        async def relay(delta: str, _s=streamed) -> None:
+            _s["any"] = True
+            await on_text(delta)
+
+        try:
+            return await _stream_once(model, messages, tools, relay)
+        except LlmError as exc:
+            _trip(model)
+            errors.append(f"{model}: {exc}")
+            if streamed["any"]:
+                break  # text already reached the user; a second model would repeat it
+    raise LlmError("; ".join(errors)[:600])
+
+
+async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_text) -> LlmReply:
     body = {
-        "model": config.LLM_MODEL,
+        "model": model,
         "messages": messages,
         "tools": tools,
         "tool_choice": "auto",
@@ -66,11 +108,8 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
         "stream": True,
         "stream_options": {"include_usage": True},
     }
-    paused = llm_paused_for()
-    if paused:
-        raise LlmError(f"LLM paused for {paused:.0f}s after a recent failure")
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"}
-    reply = LlmReply()
+    reply = LlmReply(model=model)
     calls: dict[int, dict] = {}
     timeout = httpx.Timeout(config.LLM_TIMEOUT_SECONDS, connect=min(5.0, config.LLM_TIMEOUT_SECONDS))
     try:
@@ -82,8 +121,8 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
                         body.pop("stream_options")  # some providers reject it
                         continue
                     if r.status_code >= 400:
-                        text = (await r.aread()).decode(errors="replace")[:500]
-                        raise LlmError(f"LLM HTTP {r.status_code}: {text}")
+                        text = (await r.aread()).decode(errors="replace")[:300]
+                        raise LlmError(f"HTTP {r.status_code}: {text}")
                     async for line in _sse_lines(r):
                         if line == "[DONE]":
                             break
@@ -105,13 +144,9 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
                                 slot["arguments"] += fn.get("arguments") or ""
                 break
     except httpx.HTTPError as exc:  # timeouts and dropped connections count as "LLM unavailable" too
-        _trip()
-        raise LlmError(f"LLM {type(exc).__name__}: {str(exc)[:200]}") from exc
-    except (LlmError, ValueError) as exc:  # HTTP errors and malformed stream chunks
-        _trip()
-        if isinstance(exc, LlmError):
-            raise
-        raise LlmError(f"LLM sent malformed data: {str(exc)[:200]}") from exc
+        raise LlmError(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+    except ValueError as exc:  # malformed stream chunk
+        raise LlmError(f"malformed data: {str(exc)[:200]}") from exc
     for i in sorted(calls):
         c = calls[i]
         c["id"] = c["id"] or f"call_{i}"
@@ -119,6 +154,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
     if not reply.input_tokens:  # rough estimate when the provider sends no usage
         reply.input_tokens = sum(len(json.dumps(m)) for m in messages) // 4
         reply.output_tokens = (len(reply.content) + sum(len(c["arguments"]) for c in reply.tool_calls)) // 4
+    reply.cost_usd = cost_usd(reply.input_tokens, reply.output_tokens, model)
     return reply
 
 

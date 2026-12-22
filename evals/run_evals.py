@@ -166,6 +166,7 @@ def run_intent(client: httpx.Client, base: str, intent: dict) -> dict:
         # turns where the LLM call failed and the server answered with the rules planner instead
         "llm_fallback_turns": sum(any(e.get("type") == "notice" and "LLM unavailable" in e.get("message", "")
                                       for e in t["events"]) for t in turns),
+        "llm_models": sorted({m for d in done_events for m in d.get("llm_models", [])}),
         "replies": [t["text"] for t in turns],
     }
 
@@ -242,6 +243,10 @@ def main() -> int:
         "tokens": {"input": sum(r["input_tokens"] for r in results), "output": sum(r["output_tokens"] for r in results)},
         "checks": {k: f"{check_pass[k]}/{check_totals[k]}" for k in sorted(check_totals)},
         "llm_fallback_turns": sum(r.get("llm_fallback_turns", 0) for r in results),
+        # tasks where the LLM planned at least one turn, and of those, tasks with no rules fallback at all
+        "llm_planned_tasks": sum(bool(r.get("llm_models")) for r in results),
+        "llm_only_tasks": sum(bool(r.get("llm_models")) and not r.get("llm_fallback_turns") for r in results),
+        "llm_models": dict(Counter(m for r in results for m in r.get("llm_models", []))),
     }
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -252,13 +257,17 @@ def main() -> int:
              "| metric | value |", "|---|---|"]
     for k in ("task_success", "task_success_rate", "constraint_violations", "tasks_with_violations",
               "avg_tool_calls_per_task", "guardrail_blocks", "avg_latency_ms_per_task", "total_cost_usd",
-              "llm_fallback_turns"):
+              "llm_fallback_turns", "llm_planned_tasks", "llm_only_tasks"):
         lines.append(f"| {k} | {summary[k]} |")
     lines.append(f"| latency per turn p50 / p95 | {summary['latency_ms_per_turn']['p50']} / {summary['latency_ms_per_turn']['p95']} ms |")
+    if summary["llm_models"]:
+        lines.append("| models that answered (tasks) | " + ", ".join(f"{k}: {v}" for k, v in summary["llm_models"].items()) + " |")
     lines += ["", "| check | passed |", "|---|---|"] + [f"| {k} | {v} |" for k, v in summary["checks"].items()]
-    lines += ["", "| # | request | outcomes | tools | ms | result |", "|---|---|---|---|---|---|"]
+    lines += ["", "| # | request | outcomes | planner | tools | ms | result |", "|---|---|---|---|---|---|---|"]
     for r in results:
-        lines.append(f"| {r['id']} | {r['text']} | {' → '.join(map(str, r['outcomes']))} | {r['tool_calls']} | "
+        planner = ("rules fallback" if r.get("llm_fallback_turns") else
+                   "llm (" + ", ".join(r["llm_models"]) + ")" if r.get("llm_models") else "code (no planner)")
+        lines.append(f"| {r['id']} | {r['text']} | {' → '.join(map(str, r['outcomes']))} | {planner} | {r['tool_calls']} | "
                      f"{r['latency_ms_task']} | {'pass' if r['success'] else 'FAIL ' + '; '.join(r['violations'] or [k for k, v in r['checks'].items() if not v])} |")
     (out_dir / f"{stem}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=1, ensure_ascii=False))
