@@ -17,9 +17,9 @@ services:
       # Free-tier Gemini models with tool calling, tried in order: an overloaded or rate-limited model is
       # skipped for LLM_COOLDOWN_SECONDS and the next one answers.
       - key: LLM_MODEL
-        value: gemini-3.5-flash-lite
+        value: gemini-3.8-flash
       - key: LLM_FALLBACK_MODELS
-        value: gemini-3.8-flash,gemini-helium
+        value: gemini-helium
       # Lowest thinking level each model allows (3.8-flash has no "minimal"); helium defaults to "high", which
       # streamed nothing for longer than the chunk timeout. The two fallbacks also get more time.
       - key: LLM_REASONING_EFFORT
