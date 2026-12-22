@@ -68,7 +68,8 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 LLM_PRICE_IN_PER_M = float(os.getenv("LLM_PRICE_IN_PER_M", "0.33"))
 LLM_PRICE_OUT_PER_M = float(os.getenv("LLM_PRICE_OUT_PER_M", "0.71"))
-LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))  # longest wait between streamed chunks
+LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip the LLM this long after a failure
 # "auto" uses the LLM when a key is set and the rules planner otherwise.
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))

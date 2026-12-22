@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
 
@@ -20,6 +21,26 @@ class LlmReply:
 
 class LlmError(RuntimeError):
     pass
+
+
+# Circuit breaker: after a failed call the provider is skipped for LLM_COOLDOWN_SECONDS, so a provider outage
+# costs one slow turn, not one slow turn per message. Genie answers with the rules planner meanwhile.
+_paused_until = 0.0
+
+
+def llm_paused_for() -> float:
+    """Seconds left before the LLM is tried again (0 when it is available)."""
+    return max(0.0, _paused_until - time.monotonic())
+
+
+def _trip() -> None:
+    global _paused_until
+    _paused_until = time.monotonic() + config.LLM_COOLDOWN_SECONDS
+
+
+def reset_breaker() -> None:
+    global _paused_until
+    _paused_until = 0.0
 
 
 def llm_enabled() -> bool:
@@ -45,11 +66,15 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    paused = llm_paused_for()
+    if paused:
+        raise LlmError(f"LLM paused for {paused:.0f}s after a recent failure")
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"}
     reply = LlmReply()
     calls: dict[int, dict] = {}
+    timeout = httpx.Timeout(config.LLM_TIMEOUT_SECONDS, connect=min(5.0, config.LLM_TIMEOUT_SECONDS))
     try:
-        async with httpx.AsyncClient(timeout=config.LLM_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             for attempt in range(2):
                 async with client.stream("POST", f"{config.LLM_BASE_URL}/chat/completions", json=body, headers=headers) as r:
                     if r.status_code == 400 and attempt == 0 and "stream_options" in body:
@@ -80,7 +105,13 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
                                 slot["arguments"] += fn.get("arguments") or ""
                 break
     except httpx.HTTPError as exc:  # timeouts and dropped connections count as "LLM unavailable" too
+        _trip()
         raise LlmError(f"LLM {type(exc).__name__}: {str(exc)[:200]}") from exc
+    except (LlmError, ValueError) as exc:  # HTTP errors and malformed stream chunks
+        _trip()
+        if isinstance(exc, LlmError):
+            raise
+        raise LlmError(f"LLM sent malformed data: {str(exc)[:200]}") from exc
     for i in sorted(calls):
         c = calls[i]
         c["id"] = c["id"] or f"call_{i}"
