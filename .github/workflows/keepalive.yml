@@ -1,21 +1,47 @@
 name: keep-alive
 
 # Render's free plan sleeps after ~15 idle minutes and the next request can take up to a minute.
-# Ping the health check every 10 minutes while the evaluation window is open (ends 27 Dec 2026, 23:59 IST).
+# While the evaluation window is open (until 27 Dec 2026, 23:59 IST) one run pings /api/health every 5 minutes
+# for about 5.5 hours, then starts the next run itself (workflow_dispatch is the one event GITHUB_TOKEN may
+# trigger). A push or the schedule restarts the chain if it ever stops.
 on:
+  push:
+    branches: [main]
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "17 */4 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false  # queue behind the running pinger instead of stopping it
+
+permissions:
+  actions: write  # to start the next run
+  contents: read
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 345
+    env:
+      URL: https://twiggy-genie-iydn.onrender.com/api/health
+      WINDOW_END: "2026-12-27T18:29:59Z"
     steps:
-      - name: Ping /api/health
+      - name: Ping /api/health every 5 minutes
         run: |
-          if [ "$(date -u +%s)" -gt "$(date -u -d '2026-12-27T18:29:59Z' +%s)" ]; then
-            echo "Evaluation window is over; not pinging."
-            exit 0
+          end=$(date -u -d "$WINDOW_END" +%s)
+          stop=$(( $(date -u +%s) + 19800 ))
+          while [ "$(date -u +%s)" -lt "$stop" ] && [ "$(date -u +%s)" -lt "$end" ]; do
+            curl -fsS --max-time 120 --retry 2 --retry-delay 10 "$URL" -o /dev/null -w "$(date -u +%H:%M) %{http_code} %{time_total}s\n" \
+              || echo "$(date -u +%H:%M) ping failed"
+            sleep 300
+          done
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%s)" -lt "$(date -u -d "$WINDOW_END" +%s)" ]; then
+            gh workflow run keepalive.yml --repo "$GITHUB_REPOSITORY" --ref main
+          else
+            echo "Evaluation window is over; not starting another run."
           fi
-          curl -fsS --max-time 120 --retry 3 --retry-delay 10 https://twiggy-genie-iydn.onrender.com/api/health

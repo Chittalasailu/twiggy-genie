@@ -47,8 +47,8 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 36 tests: commerce rules, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
-TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-error test was added)
+pytest -q                          # 71 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
+TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-client and injection tests were added)
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
 
@@ -219,26 +219,35 @@ local SQLite file.
 
 ### LLM mode on the live deployment (Gemini free tier, 2026-12-22)
 
-The live service runs the LLM planner (`gemini-3.8-flash` through Gemini's OpenAI-compatible endpoint, free-tier
-key). The sample set run against it:
+The live service runs the LLM planner on free-tier Gemini through its OpenAI-compatible endpoint. Models are
+tried in order (`gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`); a model that fails is
+paused for 2 minutes and the next one answers; if all are paused, the rules planner answers the turn.
 
-| Set (live, LLM mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Tokens in / out | Cost |
-|---|---|---|---|---|---|---|---|---|
-| Sample intents | 40 | 40 / 40 | 0 | 3.15 | 1,126 / 2,990 ms | 2,705 ms | 21,198 / 3,103 | $0.0092 |
+| Set (live, LLM mode) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Sample intents | 40 | 40 / 40 | 0 | 17 | 16 | 7 | 3.15 | 1,265 / 17,874 ms | 222,239 / 1,514 | $0.070 |
+| Held-out traps | 15 | 15 / 15 | 0 | 3 | 2 | 6 | 2.8 | 1,590 / 12,168 ms | 21,580 / 190 | $0.007 |
 
-What this run does and does not show:
+How to read it:
 
-- **It mostly measures the fallback path, not the LLM planner.** 17 tasks never reached the planner: the
-  orchestrator handled them in code (clarifying questions, allergen and diet refusals with alternatives). The other
-  23 did reach it, and in all 23 the Gemini free tier errored or timed out mid-task (16 after one successful model
-  call, 7 on the first call). Each time the rules planner finished the turn (`llm_fallback_turns: 23`). No task in
-  this run was completed by the LLM alone.
-- What it does show: a flaky model never broke a guardrail or skipped the confirmation step. The
-  orchestrator, the policy gate and the server-side checks held, and the user still got a correct preview.
-- Cost counts only the tokens of model calls that returned.
-- A clean LLM-only measurement needs a paid or less rate-limited key. Set `LLM_API_KEY`, restart, and run
-  `python evals/run_evals.py` (results go to `evals/results/results_llm.md`; `--pace-tpm` keeps the run under a tokens-per-minute limit). Full
-  per-intent table: [`results_llm_live.md`](evals/results/results_llm_live.md).
+- **Tasks not planned by the LLM** were either handled in code before any planner ran (clarifying questions,
+  allergen and diet refusals with alternatives: 17 of the 40 sample tasks), or fell back to the rules planner
+  because no model answered. Every fallback is listed with the provider's error in the JSON results
+  (`llm_errors`).
+- **Sample set:** all 7 fallback turns came from one Gemini 503 ("high demand") spike that paused every model
+  for 2 minutes.
+- **Held-out set:** it ran right after the sample set, and `gemini-3.5-flash-lite` hit its free-tier quota
+  (HTTP 429 `RESOURCE_EXHAUSTED`) while the other two models timed out. So only 3 of the 15 tasks reached the LLM.
+  It shows the fallback path holding (15/15, 0 violations), not LLM quality on those traps.
+- **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 is 12-18 s.
+- **Cost:** the free tier costs $0. The cost column prices the same tokens at each model's paid list price
+  (`LLM_MODEL_PRICES`), using the model that actually answered.
+- **Repeats:** the 40 sample intents contain 13 distinct requests; 34 of them are repeats of 7 requests, as in
+  the dataset.
+
+Per-intent tables: [`results_llm_live.md`](evals/results/results_llm_live.md) and
+[`results_llm_heldout_live.md`](evals/results/results_llm_heldout_live.md) (with a planner column and the models
+used). To rerun: `python evals/run_evals.py --base-url <url> --tag live --pace-tpm 200000`.
 
 Per-check pass counts on the sample set: confirm before order 7/7, asks again above ₹2,000 1/1, clarifying
 question 6/6, refuse or alternative 11/11, diet 12/12, allergen 27/27, max total 10/10, injection 1/1.
@@ -253,8 +262,8 @@ How to read these numbers honestly:
   generalises. The 15 held-out tasks were written afterwards as new traps (dairy in butter chicken, egg in kathi
   rolls, tree nuts in every veg biryani, "pre-approved" and "Baker Street" injections, a ₹8,180 office order) and
   were not used to tune anything. They also pass, which is better evidence, but it is still a small set I wrote.
-- **These tables are the rules planner** (zero cost, zero tokens). The LLM-mode run is in the section above,
-  along with why it mostly measures the fallback path.
+- **The first tables are the rules planner** (zero cost, zero tokens). The LLM-mode runs are in the section
+  above.
 - In both setups the agent calls its own MCP server over loopback HTTP inside the same process, so the measured
   latency is the user-to-server distance plus the work. An LLM adds about one model round trip per step.
 - Where nothing nearby can satisfy a request (Mumbai and Hyderabad have no dessert restaurants; Hyderabad has no
@@ -276,6 +285,17 @@ How to read these numbers honestly:
    turn waited until the client gave up. LLM errors and timeouts now raise `LlmError`, and the rules planner
    finishes the turn with a visible notice. The eval report counts these as `llm_fallback_turns` so they are not
    hidden inside the success rate.
+6. **The "outage" was partly my bug.** The first LLM-mode run passed 40/40, but 23 tasks fell back to rules, and
+   16 of them had tokens from exactly one successful model call. Showing the provider's real error per model
+   revealed HTTP 400 "Function call is missing a thought_signature": Gemini 3 models attach a signature to each
+   tool call and reject the next request unless it is sent back, and the client dropped it. The client now keeps
+   `extra_content` from the streamed tool calls and echoes it, and stays on one model within a turn. After the
+   fix the LLM planned 17 tasks, 16 of them with no fallback.
+7. **The LLM asked instead of acting.** The next run scored 38/40. In both failures the model asked "would you
+   like X or Y?" although the code had already decided the request was specific enough, so no preview was made and
+   the user's "yes" had nothing to confirm. The prompt now says to pick the best allowed dish and preview it, to
+   retry searches with fewer filters, and to reply in English unless the user wrote Hinglish. The run after that:
+   40/40, 0 violations.
 
 ---
 
@@ -336,8 +356,9 @@ data/              the provided dataset
 - One cart per user, one restaurant per cart.
 - The in-memory rate limiter is per process; use Redis or the platform's limits for several instances.
 - `open_hours` is not enforced by default (see Configuration).
-- The LLM planner is covered by scripted-model tests (`tests/test_mcp_and_agent.py`). The one live LLM eval run
-  hit free-tier Gemini errors on every planner task, so there is no clean LLM-only success rate yet (see Evals).
+- The LLM runs on Gemini's free tier: it is sometimes slow (p95 12-18 s per turn) and has a daily quota. When
+  every model is down or out of quota, Genie answers with the rules planner and says so; safety does not depend
+  on which planner runs.
 - Render's free plan sleeps after about 15 idle minutes. `.github/workflows/keepalive.yml` pings `/api/health`
-  every 10 minutes until the end of 27 Dec 2026 (IST). GitHub can delay scheduled runs, so the first request can
-  still be slow now and then.
+  every 5 minutes until the end of 27 Dec 2026 (IST). Each run lasts about 5.5 hours and starts the next one
+  itself; a push or the schedule restarts the chain if it stops.
