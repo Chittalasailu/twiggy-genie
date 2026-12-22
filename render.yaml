@@ -10,9 +10,15 @@ services:
         sync: false
       - key: LLM_API_KEY         # Groq or Gemini key; unset = rules planner
         sync: false
+      # Gemini through its OpenAI-compatible endpoint. For Groq use https://api.groq.com/openai/v1,
+      # openai/gpt-oss-120b and prices 0.33 / 0.71.
       - key: LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
+        value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: LLM_MODEL
-        value: openai/gpt-oss-120b
+        value: gemini-3.8-flash
+      - key: LLM_PRICE_IN_PER_M  # USD per 1M tokens, used for the cost numbers
+        value: "0.75"
+      - key: LLM_PRICE_OUT_PER_M
+        value: "3.75"
       - key: SIM_SECONDS_PER_MINUTE
         value: "2"

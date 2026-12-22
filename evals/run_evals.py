@@ -186,6 +186,8 @@ def main() -> int:
     ap.add_argument("--ids", default="", help="comma-separated intent ids")
     ap.add_argument("--out", default=str(ROOT / "evals" / "results"))
     ap.add_argument("--tag", default="", help="suffix for the result files, e.g. heldout")
+    ap.add_argument("--pace-tpm", type=int, default=0,
+                    help="LLM tokens-per-minute budget; after each task, wait long enough to stay under it (0 = no pacing)")
     args = ap.parse_args()
 
     intents = json.loads(Path(args.intents).read_text(encoding="utf-8"))
@@ -207,6 +209,9 @@ def main() -> int:
                        "tool_calls": 0, "blocked_calls": 0, "latency_ms_turns": [], "latency_ms_task": 0,
                        "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "mode": health.get("agent_mode"), "llm_fallback_turns": 0}
             results.append(res)
+            used = res["input_tokens"] + res["output_tokens"]
+            if args.pace_tpm and used:
+                time.sleep(min(90.0, used / args.pace_tpm * 60 + 2))  # pacing is not counted in latency
             mark = "PASS" if res["success"] else "FAIL"
             print(f"[{mark}] #{res['id']:>2} {res['text'][:52]:<52} outcomes={','.join(map(str, res['outcomes']))}"
                   f" tools={res['tool_calls']} {res['latency_ms_task']}ms"

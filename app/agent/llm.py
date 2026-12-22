@@ -48,36 +48,39 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmRe
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"}
     reply = LlmReply()
     calls: dict[int, dict] = {}
-    async with httpx.AsyncClient(timeout=config.LLM_TIMEOUT_SECONDS) as client:
-        for attempt in range(2):
-            async with client.stream("POST", f"{config.LLM_BASE_URL}/chat/completions", json=body, headers=headers) as r:
-                if r.status_code == 400 and attempt == 0 and "stream_options" in body:
-                    await r.aread()
-                    body.pop("stream_options")  # some providers reject it
-                    continue
-                if r.status_code >= 400:
-                    text = (await r.aread()).decode(errors="replace")[:500]
-                    raise LlmError(f"LLM HTTP {r.status_code}: {text}")
-                async for line in _sse_lines(r):
-                    if line == "[DONE]":
-                        break
-                    chunk = json.loads(line)
-                    usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage")
-                    if usage:
-                        reply.input_tokens = usage.get("prompt_tokens", reply.input_tokens)
-                        reply.output_tokens = usage.get("completion_tokens", reply.output_tokens)
-                    for choice in chunk.get("choices") or []:
-                        delta = choice.get("delta") or {}
-                        if delta.get("content"):
-                            reply.content += delta["content"]
-                            await on_text(delta["content"])
-                        for tc in delta.get("tool_calls") or []:
-                            slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
-                            slot["id"] = tc.get("id") or slot["id"]
-                            fn = tc.get("function") or {}
-                            slot["name"] += fn.get("name") or ""
-                            slot["arguments"] += fn.get("arguments") or ""
-            break
+    try:
+        async with httpx.AsyncClient(timeout=config.LLM_TIMEOUT_SECONDS) as client:
+            for attempt in range(2):
+                async with client.stream("POST", f"{config.LLM_BASE_URL}/chat/completions", json=body, headers=headers) as r:
+                    if r.status_code == 400 and attempt == 0 and "stream_options" in body:
+                        await r.aread()
+                        body.pop("stream_options")  # some providers reject it
+                        continue
+                    if r.status_code >= 400:
+                        text = (await r.aread()).decode(errors="replace")[:500]
+                        raise LlmError(f"LLM HTTP {r.status_code}: {text}")
+                    async for line in _sse_lines(r):
+                        if line == "[DONE]":
+                            break
+                        chunk = json.loads(line)
+                        usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage")
+                        if usage:
+                            reply.input_tokens = usage.get("prompt_tokens", reply.input_tokens)
+                            reply.output_tokens = usage.get("completion_tokens", reply.output_tokens)
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            if delta.get("content"):
+                                reply.content += delta["content"]
+                                await on_text(delta["content"])
+                            for tc in delta.get("tool_calls") or []:
+                                slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
+                                slot["id"] = tc.get("id") or slot["id"]
+                                fn = tc.get("function") or {}
+                                slot["name"] += fn.get("name") or ""
+                                slot["arguments"] += fn.get("arguments") or ""
+                break
+    except httpx.HTTPError as exc:  # timeouts and dropped connections count as "LLM unavailable" too
+        raise LlmError(f"LLM {type(exc).__name__}: {str(exc)[:200]}") from exc
     for i in sorted(calls):
         c = calls[i]
         c["id"] = c["id"] or f"call_{i}"
