@@ -111,10 +111,13 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if config.LLM_REASONING_EFFORT.get(model):
+        body["reasoning_effort"] = config.LLM_REASONING_EFFORT[model]
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"}
     reply = LlmReply(model=model)
     calls: dict[int, dict] = {}
-    timeout = httpx.Timeout(config.LLM_TIMEOUT_SECONDS, connect=min(5.0, config.LLM_TIMEOUT_SECONDS))
+    wait = config.LLM_MODEL_TIMEOUTS.get(model, config.LLM_TIMEOUT_SECONDS)
+    timeout = httpx.Timeout(wait, connect=min(5.0, wait))
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             for attempt in range(2):

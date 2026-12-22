@@ -84,7 +84,19 @@ def _model_prices(raw: str) -> dict[str, tuple[float, float]]:
 
 
 LLM_MODEL_PRICES = _model_prices(os.getenv("LLM_MODEL_PRICES", ""))
+
+
+def _per_model(raw: str) -> dict[str, str]:
+    """'model=value,model2=value' -> {model: value}."""
+    return {k.strip(): v.strip() for k, v in (part.split("=", 1) for part in raw.split(",") if "=" in part)}
+
+
+# Sent as `reasoning_effort` per model, e.g. gemini-helium=minimal. Thinking models stream nothing while they
+# think, so a high default level can outlast the chunk timeout.
+LLM_REASONING_EFFORT = _per_model(os.getenv("LLM_REASONING_EFFORT", ""))
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))  # longest wait between streamed chunks
+# Per-model override of LLM_TIMEOUT_SECONDS, e.g. gemini-3.8-flash=25
+LLM_MODEL_TIMEOUTS = {k: float(v) for k, v in _per_model(os.getenv("LLM_MODEL_TIMEOUTS", "")).items()}
 LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip the LLM this long after a failure
 # "auto" uses the LLM when a key is set and the rules planner otherwise.
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()

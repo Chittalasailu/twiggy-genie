@@ -125,3 +125,31 @@ def test_gemini_thought_signature_is_kept_and_sent_back(monkeypatch):
     monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", [])
     reply = _call()
     assert reply.tool_calls[0]["extra_content"] == sig
+
+
+def test_reasoning_effort_and_timeout_are_set_per_model(monkeypatch):
+    import json as _json
+
+    import httpx
+
+    body = 'data: {"choices": [{"delta": {"content": "hi"}}]}\n\ndata: [DONE]\n\n'
+    sent, timeouts = [], []
+
+    def handler(request):
+        sent.append(_json.loads(request.content))
+        timeouts.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", [])
+    monkeypatch.setattr(config, "LLM_REASONING_EFFORT", {"thinker": "minimal"})
+    monkeypatch.setattr(config, "LLM_MODEL_TIMEOUTS", {"thinker": 30.0})
+    monkeypatch.setattr(config, "LLM_MODEL", "thinker")
+    _call()
+    monkeypatch.setattr(config, "LLM_MODEL", "plain")
+    _call()
+    assert sent[0]["reasoning_effort"] == "minimal" and "reasoning_effort" not in sent[1]
+    assert timeouts == [30.0, 2.0]  # the fixture sets the default to 2 s
+    assert config._per_model("a=low, b = minimal") == {"a": "low", "b": "minimal"}

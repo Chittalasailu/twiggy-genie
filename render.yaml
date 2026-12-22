@@ -20,6 +20,12 @@ services:
         value: gemini-3.5-flash-lite
       - key: LLM_FALLBACK_MODELS
         value: gemini-3.8-flash,gemini-helium
+      # Lowest thinking level each model allows (3.8-flash has no "minimal"); helium defaults to "high", which
+      # streamed nothing for longer than the chunk timeout. The two fallbacks also get more time.
+      - key: LLM_REASONING_EFFORT
+        value: gemini-3.5-flash-lite=minimal,gemini-3.8-flash=low,gemini-helium=minimal
+      - key: LLM_MODEL_TIMEOUTS
+        value: gemini-3.8-flash=30,gemini-helium=30
       # Paid-tier list prices (USD per 1M input/output tokens), used only for the cost numbers in evals.
       # The free tier itself costs nothing.
       - key: LLM_MODEL_PRICES
