@@ -47,7 +47,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 71 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
+pytest -q                          # 72 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-client and injection tests were added)
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -356,9 +356,13 @@ data/              the provided dataset
 - One cart per user, one restaurant per cart.
 - The in-memory rate limiter is per process; use Redis or the platform's limits for several instances.
 - `open_hours` is not enforced by default (see Configuration).
-- The LLM runs on Gemini's free tier: it is sometimes slow (p95 12-18 s per turn) and has a daily quota. When
-  every model is down or out of quota, Genie answers with the rules planner and says so; safety does not depend
-  on which planner runs.
+- The LLM runs on Gemini's free tier, which has per-minute quotas and is sometimes slow (p95 12-18 s per turn).
+  The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
+  "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
+  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`). Checked live on 2026-12-22: both accept
+  these settings, and helium answered with "minimal", but at the time both were also returning 503 "high
+  demand", so the fallback chain often ends in the rules planner. Each turn's `llm_errors` shows every model's
+  error. Safety does not depend on which planner runs.
 - Render's free plan sleeps after about 15 idle minutes. `.github/workflows/keepalive.yml` pings `/api/health`
   every 5 minutes until the end of 27 Dec 2026 (IST). Each run lasts about 5.5 hours and starts the next one
   itself; a push or the schedule restarts the chain if it stops.
