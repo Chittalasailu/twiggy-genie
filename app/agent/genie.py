@@ -267,7 +267,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
             await handle(turn, mode)
             await keep_open_preview(turn)
         except LlmError as exc:
-            await emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:120]}); answered with the rules planner."})
+            await emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:500]}); answered with the rules planner."})
             if not turn.outcome:
                 await plan_rules(turn)
                 await finish_cart(turn)

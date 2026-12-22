@@ -121,8 +121,7 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
                         body.pop("stream_options")  # some providers reject it
                         continue
                     if r.status_code >= 400:
-                        text = (await r.aread()).decode(errors="replace")[:300]
-                        raise LlmError(f"HTTP {r.status_code}: {text}")
+                        raise LlmError(f"HTTP {r.status_code}: {_error_text(await r.aread())}")
                     async for line in _sse_lines(r):
                         if line == "[DONE]":
                             break
@@ -156,6 +155,17 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
         reply.output_tokens = (len(reply.content) + sum(len(c["arguments"]) for c in reply.tool_calls)) // 4
     reply.cost_usd = cost_usd(reply.input_tokens, reply.output_tokens, model)
     return reply
+
+
+def _error_text(raw: bytes) -> str:
+    """The provider's own error message ({"error": {"status", "message"}}, possibly in a list), else raw text."""
+    text = raw.decode(errors="replace")
+    try:
+        data = json.loads(text)
+        err = (data[0] if isinstance(data, list) and data else data).get("error") or {}
+        return f"{err.get('status') or err.get('type') or ''} {err.get('message') or ''}".strip()[:160] or text[:160]
+    except (ValueError, AttributeError):
+        return " ".join(text.split())[:160]
 
 
 async def _sse_lines(response) -> AsyncIterator[str]:
