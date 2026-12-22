@@ -97,3 +97,31 @@ def test_cost_uses_the_price_of_the_model_that_answered(monkeypatch):
     assert llm.cost_usd(1_000_000, 100_000, "big") == pytest.approx(2.0)
     assert llm.cost_usd(1_000_000, 100_000, "lite") == pytest.approx(0.2)
     assert config._model_prices("a=0.3/2.5, b=1.5/7.5") == {"a": (0.3, 2.5), "b": (1.5, 7.5)}
+
+
+def test_gemini_thought_signature_is_kept_and_sent_back(monkeypatch):
+    """Gemini 3 rejects the next request unless each tool call's thought signature is echoed back."""
+    import json as _json
+
+    import httpx
+
+    sig = {"google": {"thought_signature": "c2lnLTEyMw=="}}
+    chunks = [
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "extra_content": sig,
+                                               "function": {"name": "view_cart", "arguments": "{}"}}]}}]},
+        {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2}},
+    ]
+    body = "".join(f"data: {_json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    seen = []
+
+    def handler(request):
+        seen.append(_json.loads(request.content))
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(config, "LLM_MODEL", "gemini-test")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", [])
+    reply = _call()
+    assert reply.tool_calls[0]["extra_content"] == sig

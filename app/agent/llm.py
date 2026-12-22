@@ -74,10 +74,13 @@ def cost_usd(input_tokens: int, output_tokens: int, model: str = "") -> float:
     return input_tokens / 1e6 * price_in + output_tokens / 1e6 * price_out
 
 
-async def stream_chat(messages: list[dict], tools: list[dict], on_text) -> LlmReply:
+async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: Optional[str] = None) -> LlmReply:
     """Stream one completion from the first model that answers. Calls `await on_text(delta)` for content
     tokens; returns the full reply. Falls through to the next model only if nothing was streamed yet."""
     available = [m for m in models() if not _model_paused_for(m)]
+    if prefer in available:
+        available.remove(prefer)
+        available.insert(0, prefer)
     if not available:
         raise LlmError(f"LLM paused for {llm_paused_for():.0f}s after recent failures of every model")
     errors = []
@@ -141,6 +144,8 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
                                 fn = tc.get("function") or {}
                                 slot["name"] += fn.get("name") or ""
                                 slot["arguments"] += fn.get("arguments") or ""
+                                if tc.get("extra_content"):  # Gemini thought signature; must be sent back as is
+                                    slot["extra_content"] = tc["extra_content"]
                 break
     except httpx.HTTPError as exc:  # timeouts and dropped connections count as "LLM unavailable" too
         raise LlmError(f"{type(exc).__name__}: {str(exc)[:200]}") from exc

@@ -976,8 +976,11 @@ async def plan_llm(turn: Turn) -> None:
     async def on_text(delta: str) -> None:
         await turn.emit({"type": "text", "delta": delta})
 
+    model = None
     for _ in range(config.MAX_AGENT_STEPS):
-        reply = await stream_chat(messages, tools, on_text)
+        # Stay on the model that started this turn: Gemini's thought signatures belong to the model that made them.
+        reply = await stream_chat(messages, tools, on_text, prefer=model)
+        model = reply.model or model
         turn.input_tokens += reply.input_tokens
         turn.cost_usd += reply.cost_usd
         if reply.model and reply.model not in turn.llm_models:
@@ -988,7 +991,10 @@ async def plan_llm(turn: Turn) -> None:
         if not reply.tool_calls:
             break
         messages.append({"role": "assistant", "content": reply.content or None, "tool_calls": [
-            {"id": tc["id"], "type": "function", "function": {"name": tc["name"], "arguments": tc["arguments"] or "{}"}}
+            {"id": tc["id"], "type": "function", "function": {"name": tc["name"], "arguments": tc["arguments"] or "{}"},
+             # Gemini 3 returns a thought signature with each tool call and rejects the next request (HTTP 400)
+             # unless it is sent back unchanged.
+             **({"extra_content": tc["extra_content"]} if tc.get("extra_content") else {})}
             for tc in reply.tool_calls]})
         for tc in reply.tool_calls:
             args = parse_args(tc["arguments"])

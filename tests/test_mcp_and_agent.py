@@ -157,13 +157,14 @@ class ScriptedLlm:
     def __init__(self, steps):
         self.steps = list(steps)
 
-    async def __call__(self, messages, tools, on_text):
+    async def __call__(self, messages, tools, on_text, prefer=None):
         assert all(t["function"]["name"] != "place_order" for t in tools), "place_order must not be offered to the LLM"
         step = self.steps.pop(0) if self.steps else {"content": "Done."}
         if step.get("content"):
             await on_text(step["content"])
         calls = [{"id": f"c{i}", "name": n, "arguments": json.dumps(a)} for i, (n, a) in enumerate(step.get("calls", []))]
-        return LlmReply(content=step.get("content", ""), tool_calls=calls, input_tokens=100, output_tokens=20)
+        return LlmReply(content=step.get("content", ""), tool_calls=calls, input_tokens=100, output_tokens=20,
+                        model="scripted")
 
 
 def test_policy_gate_blocks_unsafe_llm_actions(base_url, make_user, monkeypatch):
