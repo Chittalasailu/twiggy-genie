@@ -19,6 +19,7 @@ class LlmReply:
     output_tokens: int = 0
     model: str = ""
     cost_usd: float = 0.0
+    skipped: list[str] = field(default_factory=list)  # "model: error" for models that failed before this one
 
 
 class LlmError(RuntimeError):
@@ -92,7 +93,9 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
             await on_text(delta)
 
         try:
-            return await _stream_once(model, messages, tools, relay)
+            reply = await _stream_once(model, messages, tools, relay)
+            reply.skipped = errors
+            return reply
         except LlmError as exc:
             _trip(model)
             errors.append(f"{model}: {exc}")

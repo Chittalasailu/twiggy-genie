@@ -78,6 +78,7 @@ def test_overloaded_model_falls_through_to_the_next(monkeypatch):
     called = _fake_provider(monkeypatch, {"big": "fail", "lite": "ok"})
     reply = _call()
     assert reply.model == "lite" and called == ["big", "lite"]
+    assert reply.skipped and reply.skipped[0].startswith("big: ")
     assert llm.llm_paused_for() == 0  # lite is still available
     called.clear()
     assert _call().model == "lite" and called == ["lite"]  # big is skipped while paused

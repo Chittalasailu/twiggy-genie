@@ -167,8 +167,8 @@ def run_intent(client: httpx.Client, base: str, intent: dict) -> dict:
         "llm_fallback_turns": sum(any(e.get("type") == "notice" and "LLM unavailable" in e.get("message", "")
                                       for e in t["events"]) for t in turns),
         "llm_models": sorted({m for d in done_events for m in d.get("llm_models", [])}),
-        "llm_errors": [e["message"][:300] for t in turns for e in t["events"]
-                       if e.get("type") == "notice" and "LLM unavailable" in e.get("message", "")],
+        # every model failure in the task, including ones where another model then answered
+        "llm_errors": [e[:300] for d in done_events for e in d.get("llm_errors", [])],
         "replies": [t["text"] for t in turns],
     }
 

@@ -104,6 +104,7 @@ class Turn:
         self.output_tokens = 0
         self.cost_usd = 0.0
         self.llm_models: list[str] = []  # models that answered this turn, in order
+        self.llm_errors: list[str] = []  # models that failed this turn, with the provider's error
         self.blocked: list[str] = []
         self.prior_pending: Optional[dict] = None
         self._n = 0
@@ -267,6 +268,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
             await handle(turn, mode)
             await keep_open_preview(turn)
         except LlmError as exc:
+            turn.llm_errors.append(str(exc)[:300])
             await emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:500]}); answered with the rules planner."})
             if not turn.outcome:
                 await plan_rules(turn)
@@ -289,6 +291,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
         "blocked_calls": blocked, "latency_ms": latency_ms, "input_tokens": turn.input_tokens,
         "output_tokens": turn.output_tokens,
         "cost_usd": round(turn.cost_usd, 6) if mode == "llm" else 0.0, "llm_models": turn.llm_models,
+        "llm_errors": turn.llm_errors,
         "awaiting": (state.get("pending") or {}).get("stage"), "reply": reply,
     }
     await emit(summary)
@@ -989,6 +992,7 @@ async def plan_llm(turn: Turn) -> None:
         # Stay on the model that started this turn: Gemini's thought signatures belong to the model that made them.
         reply = await stream_chat(messages, tools, on_text, prefer=model)
         model = reply.model or model
+        turn.llm_errors += [e[:200] for e in reply.skipped]
         turn.input_tokens += reply.input_tokens
         turn.cost_usd += reply.cost_usd
         if reply.model and reply.model not in turn.llm_models:
