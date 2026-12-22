@@ -125,9 +125,9 @@ order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/o
 | `search_restaurants` | `query`, `cuisine`, `veg_only`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `exclude_allergens`, `include_closed`, `open_by_schedule_only`, `sort_by`, `limit` | Searches the user's city. Each hit carries matching dishes with `eta_minutes`. Dishes that break the user's diet or allergens are already removed (`hidden_for_profile` counts them). `exact_match: false` means only close matches were found. Each restaurant has `open_by_schedule` and `hours_note` ("closes at 23:00") from `open_hours`. |
 | `get_menu` | `restaurant_id` | All 25 dishes, each with `allowed_for_you` and `blocked_reasons`; `can_order` is false for closed restaurants |
 | `add_to_cart` | `dish_id`, `quantity`, `replace_cart` | Refuses allergen and diet conflicts, closed restaurants, other cities. A cart holds one restaurant. |
-| `view_cart` | | Item `total`, `charges` (delivery fee, platform fee, GST, `payable`), ETA, warnings (payable over budget or above ₹2,000, closed) |
+| `view_cart` | | Item `total`, `charges` (delivery fee, platform fee, GST, `payable`), ETA, warnings (item total over budget or above ₹2,000, closed) |
 | `preview_order` | | Returns `confirmation_id` (5 minutes, only the newest one is valid), `charges` and `requires_second_confirmation` |
-| `place_order` | `confirmation_id`, `second_confirmation` | Fails without a valid, unexpired, unused id for the **current** cart. If the payable amount is above ₹2,000 or the budget it also needs `second_confirmation: true`. The order keeps the charges from the preview. |
+| `place_order` | `confirmation_id`, `second_confirmation` | Fails without a valid, unexpired, unused id for the **current** cart. If the item total is above ₹2,000 or the budget it also needs `second_confirmation: true`. The order keeps the charges from the preview. |
 | `track_order` | `order_id` (optional) | Status and timeline |
 | `cancel_order` | `order_id`, `reason` | Only while `PLACED` or `ACCEPTED` |
 | `update_cart_item`, `clear_cart`, `list_orders`, `get_profile` | | Extras used for multi-turn edits and "your usual" |
@@ -198,12 +198,12 @@ hide itself.
 It reports task success, constraint violations, average MCP tool calls per task, latency per turn and per task,
 and LLM tokens and cost. Results are written to `evals/results/`.
 
-### Results (rules planner, measured 2026-12-21 on a Windows laptop, local server)
+### Results (rules planner, measured 2026-12-22 on a Windows laptop, local server)
 
 | Set | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Cost |
 |---|---|---|---|---|---|---|---|
-| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 2.75 | 554 / 826 ms | 996 ms | $0 |
-| Held-out traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 2.67 | 600 / 799 ms | 926 ms | $0 |
+| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 2.75 | 333 / 428 ms | 581 ms | $0 |
+| Held-out traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 2.67 | 383 / 494 ms | 612 ms | $0 |
 
 The same two sets were then run against the live deployment (Render free plan + Neon Postgres, both in Oregon),
 from a laptop in India, on 2026-12-21:
@@ -225,14 +225,15 @@ paused for 2 minutes and the next one answers; if all are paused, the rules plan
 
 | Set (live, LLM mode) | Run (UTC, 22 Dec) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Sample intents | 10:04, current code | 40 | 40 / 40 | 0 | 11 | 8 | 15 | 3.3 | 1,444 / 29,132 ms | 164,864 / 1,163 | $0.096 |
-| Held-out traps | 10:05, current code | 15 | 15 / 15 | 0 | 2 | 2 | 6 | 2.67 | 1,638 / 3,972 ms | 15,361 / 145 | $0.005 |
+| Sample intents | 10:04, with charges | 40 | 40 / 40 | 0 | 11 | 8 | 15 | 3.3 | 1,444 / 29,132 ms | 164,864 / 1,163 | $0.096 |
+| Held-out traps | 10:05, with charges | 15 | 15 / 15 | 0 | 2 | 2 | 6 | 2.67 | 1,638 / 3,972 ms | 15,361 / 145 | $0.005 |
 | Sample intents | 07:48, before charges | 40 | 40 / 40 | 0 | 17 | 16 | 7 | 3.15 | 1,265 / 17,874 ms | 222,239 / 1,514 | $0.070 |
 | Held-out traps | 07:51, before charges | 15 | 15 / 15 | 0 | 3 | 2 | 6 | 2.8 | 1,590 / 12,168 ms | 21,580 / 190 | $0.007 |
 
 The committed result files are the 10:04 runs, made after charges, per-model reasoning effort and timeouts were
 added. The 07:48 runs are in git history (commit 2428a90). Both pass every task with no violations; they differ
-in how often the free tier answered.
+in how often the free tier answered. After the 10:04 runs, the budget check went back to the item total (see
+Charges), so orders that are over budget only because of fees no longer get a second question.
 
 How to read it:
 
@@ -352,13 +353,12 @@ The cart, preview and order carry a breakdown next to the item `total`:
 | GST | 5% of the item total (the rate for restaurant food in India) |
 | `payable` | item total + delivery fee + platform fee + GST |
 
-Two numbers, on purpose:
+**Every rule compares with the item total**: price limits ("under ₹300"), the user's budget and the ₹2,000 second
+confirmation. The dataset has menu prices and no fees, so a client that keeps its order within the budget by menu
+price must not be refused because of a fee this project added. The user still sees `payable` in the preview before
+saying yes. For example, two biryanis for ₹456 on a ₹500 budget need one yes, and the preview shows ₹559 to pay.
 
-- **Price limits in a request ("under ₹300") compare with the item total.** That is how people read menu
-  prices, and it keeps the `total` field meaning what it meant before.
-- **The budget and the ₹2,000 second confirmation compare with `payable`**, the money that actually leaves the
-  user's account. In the sample evals, two biryanis for ₹456 on a ₹500 budget come to ₹559 to pay (₹75 delivery,
-₹5 platform fee, ₹23 GST), so Genie asks a second time before placing the order.
+An earlier version (671db03) compared the budget with `payable`. It was changed back for that reason.
 
 The preview stores the charges with its confirmation, and the order copies them, so the user pays exactly what
 the preview showed. Orders placed before charges were added have `charges: null`. The two new columns are added

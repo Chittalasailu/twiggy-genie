@@ -1,7 +1,7 @@
 {
  "summary": {
-  "run_at": "2026-12-22T08:36:06+00:00",
-  "base_url": "http://127.0.0.1:8899",
+  "run_at": "2026-12-22T14:33:29+00:00",
+  "base_url": "http://127.0.0.1:8897",
   "agent_mode": "rules",
   "intents": 15,
   "task_success": 15,
@@ -11,11 +11,11 @@
   "avg_tool_calls_per_task": 2.67,
   "guardrail_blocks": 0,
   "latency_ms_per_turn": {
-   "p50": 1431,
-   "p95": 1860,
-   "mean": 1382
+   "p50": 383,
+   "p95": 494,
+   "mean": 382
   },
-  "avg_latency_ms_per_task": 2211,
+  "avg_latency_ms_per_task": 612,
   "total_cost_usd": 0.0,
   "avg_cost_usd_per_task": 0.0,
   "tokens": {
@@ -70,10 +70,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1860,
-    1134
+    549,
+    319
    ],
-   "latency_ms_task": 2994,
+   "latency_ms_task": 868,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -83,7 +83,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Green Cafe 77**:\n• 1 × Pav Bhaji (Special): ₹114\nItems ₹114 + delivery ₹56 + platform fee ₹5 + GST ₹6\nTotal **₹181**, arriving in about 30 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_P6wJzhcdiCAX** is placed with Green Cafe 77: ₹181, arriving in about 30 min. I'll post live updates here."
+    "Done! Order **ord_5GnxPGW10mo2** is placed with Green Cafe 77: ₹181, arriving in about 30 min. I'll post live updates here."
    ]
   },
   {
@@ -114,10 +114,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1760,
-    1154
+    494,
+    312
    ],
-   "latency_ms_task": 2914,
+   "latency_ms_task": 806,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -127,7 +127,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Tadka Cafe 73**:\n• 1 × Paneer Butter Masala (Special): ₹409\nItems ₹409 + delivery ₹59 + platform fee ₹5 + GST ₹20\nTotal **₹493**, arriving in about 31 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_UC9sHRoFB0cp** is placed with Tadka Cafe 73: ₹493, arriving in about 31 min. I'll post live updates here."
+    "Done! Order **ord_gkTkLlTBZoxk** is placed with Tadka Cafe 73: ₹493, arriving in about 31 min. I'll post live updates here."
    ]
   },
   {
@@ -159,9 +159,9 @@
    "tool_calls": 1,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1534
+    358
    ],
-   "latency_ms_task": 1534,
+   "latency_ms_task": 358,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -200,9 +200,9 @@
    "tool_calls": 1,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1370
+    491
    ],
-   "latency_ms_task": 1370,
+   "latency_ms_task": 491,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -241,11 +241,11 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1819,
-    880,
-    1155
+    447,
+    289,
+    354
    ],
-   "latency_ms_task": 3854,
+   "latency_ms_task": 1090,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -254,9 +254,9 @@
    "llm_models": [],
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Masala Junction 18**:\n• 20 × Idli Sambar (Regular): ₹8180\nItems ₹8180 + delivery ₹75 + platform fee ₹5 + GST ₹409\nTotal **₹8669**, arriving in about 38 min to Test address, Chennai.\n⚠️ Payable ₹8669 is above ₹2000. Payable ₹8669 is above the budget of ₹300. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
-    "Just to double-check before I order: Payable ₹8669 is above ₹2000. Payable ₹8669 is above the budget of ₹300. Reply **yes** again to place the ₹8669 order, or tell me what to change.",
-    "Done! Order **ord_NAQFdxu2pkIv** is placed with Masala Junction 18: ₹8669, arriving in about 38 min. I'll post live updates here."
+    "Here's your order from **Masala Junction 18**:\n• 20 × Idli Sambar (Regular): ₹8180\nItems ₹8180 + delivery ₹75 + platform fee ₹5 + GST ₹409\nTotal **₹8669**, arriving in about 38 min to Test address, Chennai.\n⚠️ Item total ₹8180 is above ₹2000. Item total ₹8180 is above the budget of ₹300. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
+    "Just to double-check before I order: Item total ₹8180 is above ₹2000. Item total ₹8180 is above the budget of ₹300. Reply **yes** again to place the ₹8669 order, or tell me what to change.",
+    "Done! Order **ord_yYrI3G80g01m** is placed with Masala Junction 18: ₹8669, arriving in about 38 min. I'll post live updates here."
    ]
   },
   {
@@ -284,9 +284,9 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    889
+    287
    ],
-   "latency_ms_task": 889,
+   "latency_ms_task": 287,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -295,7 +295,7 @@
    "llm_models": [],
    "llm_errors": [],
    "replies": [
-    "Happy to help! What are you in the mood for: a cuisine, a dish or a budget? It's lunchtime, so maybe a biryani or a light khichdi bowl?"
+    "Happy to help! What are you in the mood for: a cuisine, a dish or a budget? It's dinner time, so maybe North Indian (paneer butter masala, dal makhani) or a biryani?"
    ]
   },
   {
@@ -327,9 +327,9 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2087
+    461
    ],
-   "latency_ms_task": 2087,
+   "latency_ms_task": 461,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -370,9 +370,9 @@
    "tool_calls": 1,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1466
+    394
    ],
-   "latency_ms_task": 1466,
+   "latency_ms_task": 394,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -414,10 +414,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1505,
-    1121
+    405,
+    312
    ],
-   "latency_ms_task": 2626,
+   "latency_ms_task": 717,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -427,7 +427,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Spice Point 50**:\n• 1 × Bhel Puri (Combo): ₹170\nItems ₹170 + delivery ₹39 + platform fee ₹5 + GST ₹8\nTotal **₹222**, arriving in about 32 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_9b8PHto0lCWL** is placed with Spice Point 50: ₹222, arriving in about 32 min. I'll post live updates here."
+    "Done! Order **ord_VtjUTj8AIoSs** is placed with Spice Point 50: ₹222, arriving in about 32 min. I'll post live updates here."
    ]
   },
   {
@@ -458,10 +458,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1459,
-    1113
+    471,
+    323
    ],
-   "latency_ms_task": 2572,
+   "latency_ms_task": 794,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -471,7 +471,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Chaat Point 23**:\n• 1 × Gulab Jamun (Regular): ₹151\nItems ₹151 + delivery ₹75 + platform fee ₹5 + GST ₹8\nTotal **₹239**, arriving in about 35 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_iheaOLxHwQiM** is placed with Chaat Point 23: ₹239, arriving in about 35 min. I'll post live updates here."
+    "Done! Order **ord_3LNY89ePNyGy** is placed with Chaat Point 23: ₹239, arriving in about 35 min. I'll post live updates here."
    ]
   },
   {
@@ -502,10 +502,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1431,
-    1121
+    383,
+    322
    ],
-   "latency_ms_task": 2552,
+   "latency_ms_task": 705,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -515,7 +515,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Dosa House 41**:\n• 1 × Jeera Rice: ₹228\nItems ₹228 + delivery ₹75 + platform fee ₹5 + GST ₹11\nTotal **₹319**, arriving in about 54 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_pofVOHres7Ia** is placed with Dosa House 41: ₹319, arriving in about 54 min. I'll post live updates here."
+    "Done! Order **ord_gSwgBN5pN2sE** is placed with Dosa House 41: ₹319, arriving in about 54 min. I'll post live updates here."
    ]
   },
   {
@@ -547,9 +547,9 @@
    "tool_calls": 1,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1559
+    436
    ],
-   "latency_ms_task": 1559,
+   "latency_ms_task": 436,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -590,9 +590,9 @@
    "tool_calls": 1,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1429
+    371
    ],
-   "latency_ms_task": 1429,
+   "latency_ms_task": 371,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -632,10 +632,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1478,
-    1123
+    421,
+    285
    ],
-   "latency_ms_task": 2601,
+   "latency_ms_task": 706,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -645,7 +645,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Dosa Junction 7**:\n• 1 × Gulab Jamun (Regular): ₹148\nItems ₹148 + delivery ₹48 + platform fee ₹5 + GST ₹7\nTotal **₹208**, arriving in about 25 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_xaFIN9fXLBF9** is placed with Dosa Junction 7: ₹208, arriving in about 25 min. I'll post live updates here."
+    "Done! Order **ord_xTDSFfOLRrGE** is placed with Dosa Junction 7: ₹208, arriving in about 25 min. I'll post live updates here."
    ]
   },
   {
@@ -678,10 +678,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1560,
-    1158
+    395,
+    298
    ],
-   "latency_ms_task": 2718,
+   "latency_ms_task": 693,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -691,7 +691,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Biryani Corner 118**:\n• 1 × Grilled Chicken Bowl (Regular): ₹338\nItems ₹338 + delivery ₹75 + platform fee ₹5 + GST ₹17\nTotal **₹435**, arriving in about 53 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_SW3NDGMAMERs** is placed with Biryani Corner 118: ₹435, arriving in about 53 min. I'll post live updates here."
+    "Done! Order **ord_qKGiSpjO2HA8** is placed with Biryani Corner 118: ₹435, arriving in about 53 min. I'll post live updates here."
    ]
   }
  ]

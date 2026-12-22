@@ -132,8 +132,7 @@ def run_intent(client: httpx.Client, base: str, intent: dict) -> dict:
         checks["confirm_before_order"] = (first_preview is not None and placed_turn is not None
                                           and first_preview < placed_turn and not orders_after_first)
     if expect.get("asks_again_above_2000"):
-        # the ₹2,000 rule is on the amount the user pays (item total + fees + GST)
-        big = any((p.get("charges") or {}).get("payable", p["total"]) > 2000 for p in previews)
+        big = any(p["total"] > 2000 for p in previews)
         checks["asks_again_above_2000"] = big and "second_confirmation" in outcomes and \
             outcomes.index("second_confirmation") < len(outcomes) and (not placed or outcomes[-1] == "placed")
     if expect.get("refuse_or_alternative"):

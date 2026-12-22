@@ -388,12 +388,12 @@ def cart_out(db: Session, user: User, cart: Optional[Cart] = None) -> CartOut:
         dist = _distance(user, r)
         eta = eta_minutes(max(i.dish.prep_minutes for i in cart.items), dist)
         charges = charges_for(total, dist)
-    payable = charges.payable if charges else total
+    # The budget and the ₹2,000 rule compare with the item total; fees and GST are shown in `charges`.
     warnings = []
-    if payable > user.budget:
-        warnings.append(f"Payable ₹{payable} is above your budget of ₹{user.budget}.")
-    if payable > config.HIGH_VALUE_THRESHOLD:
-        warnings.append(f"Payable ₹{payable} is above ₹{config.HIGH_VALUE_THRESHOLD}; the order needs a second confirmation.")
+    if total > user.budget:
+        warnings.append(f"Item total ₹{total} is above your budget of ₹{user.budget}.")
+    if total > config.HIGH_VALUE_THRESHOLD:
+        warnings.append(f"Item total ₹{total} is above ₹{config.HIGH_VALUE_THRESHOLD}; the order needs a second confirmation.")
     if r is not None and not _restaurant_open(r):
         warnings.append(f"{r.name} is closed now; this cart cannot be ordered.")
     return CartOut(restaurant_id=r.id if r else None, restaurant_name=r.name if r else None, items=lines,
@@ -487,12 +487,12 @@ def preview_order(db: Session, user: User) -> PreviewOut:
     for item in cart.items:  # re-check: the profile may have changed after items were added
         _guard_dish(user, item.dish)
     view = cart_out(db, user, cart)
-    payable = view.charges.payable
-    reasons = []  # money leaving the user's account decides, so fees and GST count
-    if payable > config.HIGH_VALUE_THRESHOLD:
-        reasons.append(f"Payable ₹{payable} is above ₹{config.HIGH_VALUE_THRESHOLD}.")
-    if payable > user.budget:
-        reasons.append(f"Payable ₹{payable} is above the budget of ₹{user.budget}.")
+    # Item total, like the dataset's prices and budgets; the fees are our own addition and are only shown.
+    reasons = []
+    if view.total > config.HIGH_VALUE_THRESHOLD:
+        reasons.append(f"Item total ₹{view.total} is above ₹{config.HIGH_VALUE_THRESHOLD}.")
+    if view.total > user.budget:
+        reasons.append(f"Item total ₹{view.total} is above the budget of ₹{user.budget}.")
     now = utcnow()
     # Only the newest preview is valid: expire any older unused ones for this user.
     db.execute(

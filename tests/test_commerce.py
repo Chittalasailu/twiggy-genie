@@ -194,7 +194,7 @@ def test_orders_are_isolated_per_user(db):
     assert isinstance(db.get(User, a.id), User)
 
 
-# ------------------------------------------------------------------ charges, budget on payable, opening hours
+# ------------------------------------------------------------------ charges, budget on item total, opening hours
 
 def test_charges_add_up_and_scale_with_distance(monkeypatch):
     monkeypatch.setattr(config, "DELIVERY_BASE_FEE", 25)
@@ -223,15 +223,22 @@ def test_preview_and_order_carry_the_same_charges(db):
     assert order.total == prev.total and order.charges == c
 
 
-def test_second_confirmation_counts_fees(db):
-    """Item total inside the budget, but fees and GST take the payable amount over it: ask again."""
+def test_fees_do_not_trigger_the_second_confirmation(db):
+    """Item total inside the budget, payable above it because of fees and GST: one yes is enough."""
     probe = user(db, budget=5000)
     commerce.add_to_cart(db, probe, "D0001", 1)
     c = commerce.preview_order(db, probe).charges
-    u = user(db, budget=c.item_total + 1)  # same city and address, so the same charges
+    u = user(db, budget=c.item_total)  # exactly on budget; same city and address, so the same charges
     commerce.add_to_cart(db, u, "D0001", 1)
+    assert not commerce.cart_out(db, u).warnings
     prev = commerce.preview_order(db, u)
-    assert prev.total <= u.budget < prev.charges.payable
+    assert prev.total == u.budget < prev.charges.payable
+    assert not prev.requires_second_confirmation
+    assert commerce.place_order(db, u, prev.confirmation_id).status == "PLACED"
+
+    over = user(db, budget=c.item_total - 1)  # one rupee of food over budget: ask again
+    commerce.add_to_cart(db, over, "D0001", 1)
+    prev, u = commerce.preview_order(db, over), over
     assert prev.requires_second_confirmation
     with pytest.raises(CommerceError) as exc:
         commerce.place_order(db, u, prev.confirmation_id)

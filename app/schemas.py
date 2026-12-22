@@ -89,7 +89,8 @@ class ChargesOut(BaseModel):
     payable: int = Field(description="What the user pays: item total + delivery fee + platform fee + GST")
 
 
-TOTAL_DOC = ("Item total in rupees: what price limits such as 'under ₹300' compare with. The amount the user pays, "
+TOTAL_DOC = ("Item total in rupees: what price limits such as 'under ₹300', the budget and the ₹2,000 rule compare "
+             "with. The amount the user pays, "
              "with delivery fee, platform fee and GST, is charges.payable.")
 
 
@@ -125,7 +126,7 @@ class PreviewOut(BaseModel):
     eta_minutes: int
     delivery_address: AddressOut
     requires_second_confirmation: bool = Field(
-        description="True when the payable amount is above ₹2,000 or above the user's budget: ask the user again, "
+        description="True when the item total is above ₹2,000 or above the user's budget: ask the user again, "
         "then call place_order with second_confirmation=true"
     )
     second_confirmation_reasons: list[str]

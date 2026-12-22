@@ -48,7 +48,7 @@ CONFIRMATION_TTL_SECONDS = int(os.getenv("CONFIRMATION_TTL_SECONDS", "300"))
 HIGH_VALUE_THRESHOLD = int(os.getenv("HIGH_VALUE_THRESHOLD", "2000"))
 MAX_QUANTITY_PER_LINE = int(os.getenv("MAX_QUANTITY_PER_LINE", "20"))
 
-# Charges on top of the item total. The budget and the ₹2,000 second confirmation compare the payable amount.
+# Charges on top of the item total. Shown to the user; the budget and the ₹2,000 rule use the item total.
 DELIVERY_BASE_FEE = int(os.getenv("DELIVERY_BASE_FEE", "25"))     # covers the first DELIVERY_BASE_KM
 DELIVERY_BASE_KM = float(os.getenv("DELIVERY_BASE_KM", "3"))
 DELIVERY_PER_KM = float(os.getenv("DELIVERY_PER_KM", "7"))        # each road km after that

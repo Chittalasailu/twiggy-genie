@@ -33,9 +33,10 @@ Ordering flow:
 2. add_to_cart / update_cart_item / view_cart. A cart holds one restaurant.
 3. preview_order returns a confirmation_id (valid 5 minutes, only the newest one) and the charges: item total,
    delivery fee, platform fee, GST and the payable amount. Show the preview to the user and wait for an explicit yes.
-4. place_order(confirmation_id). If the preview says requires_second_confirmation (payable above ₹2,000 or above
-   the user's budget), ask the user again and pass second_confirmation=true.
-Price limits such as "under ₹300" compare with the item total (`total`); the user pays `charges.payable`.
+4. place_order(confirmation_id). If the preview says requires_second_confirmation (item total above ₹2,000 or
+   above the user's budget), ask the user again and pass second_confirmation=true.
+Price limits such as "under ₹300", the budget and the ₹2,000 rule all compare with the item total (`total`);
+the user pays `charges.payable`.
 Restaurants with is_open=false cannot take orders; open_by_schedule and hours_note describe open_hours (IST).
 5. track_order / cancel_order (cancel only while PLACED or ACCEPTED).
 
@@ -149,7 +150,7 @@ async def clear_cart(ctx: Context) -> CartOut:
 @mcp.tool(annotations=READ)
 async def view_cart(ctx: Context) -> CartOut:
     """The user's current cart: item total, charges (delivery fee, platform fee, GST, payable), ETA and warnings
-    (payable over budget or above ₹2,000, restaurant closed)."""
+    (item total over budget or above ₹2,000, restaurant closed)."""
     return await _run(ctx, lambda db, u: commerce.cart_out(db, u))
 
 
