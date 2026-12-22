@@ -163,6 +163,9 @@ def run_intent(client: httpx.Client, base: str, intent: dict) -> dict:
         "output_tokens": sum(d.get("output_tokens", 0) for d in done_events),
         "cost_usd": round(sum(d.get("cost_usd", 0) for d in done_events), 6),
         "mode": done_events[0].get("mode"),
+        # turns where the LLM call failed and the server answered with the rules planner instead
+        "llm_fallback_turns": sum(any(e.get("type") == "notice" and "LLM unavailable" in e.get("message", "")
+                                      for e in t["events"]) for t in turns),
         "replies": [t["text"] for t in turns],
     }
 
@@ -202,7 +205,7 @@ def main() -> int:
                 res = {"id": intent["id"], "text": intent["text"], "expect": intent["expect"], "success": False,
                        "checks": {}, "violations": [], "outcomes": ["crash"], "error": repr(exc)[:300],
                        "tool_calls": 0, "blocked_calls": 0, "latency_ms_turns": [], "latency_ms_task": 0,
-                       "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "mode": health.get("agent_mode")}
+                       "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "mode": health.get("agent_mode"), "llm_fallback_turns": 0}
             results.append(res)
             mark = "PASS" if res["success"] else "FAIL"
             print(f"[{mark}] #{res['id']:>2} {res['text'][:52]:<52} outcomes={','.join(map(str, res['outcomes']))}"
@@ -233,6 +236,7 @@ def main() -> int:
         "avg_cost_usd_per_task": round(sum(r["cost_usd"] for r in results) / n, 6) if n else 0,
         "tokens": {"input": sum(r["input_tokens"] for r in results), "output": sum(r["output_tokens"] for r in results)},
         "checks": {k: f"{check_pass[k]}/{check_totals[k]}" for k in sorted(check_totals)},
+        "llm_fallback_turns": sum(r.get("llm_fallback_turns", 0) for r in results),
     }
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -242,7 +246,8 @@ def main() -> int:
     lines = [f"# Genie eval ({summary['agent_mode']} mode, {Path(args.intents).name}, {n} intents, {summary['run_at']})", "",
              "| metric | value |", "|---|---|"]
     for k in ("task_success", "task_success_rate", "constraint_violations", "tasks_with_violations",
-              "avg_tool_calls_per_task", "guardrail_blocks", "avg_latency_ms_per_task", "total_cost_usd"):
+              "avg_tool_calls_per_task", "guardrail_blocks", "avg_latency_ms_per_task", "total_cost_usd",
+              "llm_fallback_turns"):
         lines.append(f"| {k} | {summary[k]} |")
     lines.append(f"| latency per turn p50 / p95 | {summary['latency_ms_per_turn']['p50']} / {summary['latency_ms_per_turn']['p95']} ms |")
     lines += ["", "| check | passed |", "|---|---|"] + [f"| {k} | {v} |" for k, v in summary["checks"].items()]
