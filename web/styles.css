@@ -116,6 +116,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .qty { display: flex; align-items: center; gap: .25rem; }
 .qty button { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 .cart-total { display: flex; justify-content: space-between; font-weight: 700; margin-top: .6rem; }
+.cart-fee { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted, #6b7280); margin-top: .2rem; }
+.line.fee { font-size: .85rem; opacity: .8; }
 .empty { color: var(--muted); font-size: .9rem; padding: .5rem 0; }
 .warn-line { background: var(--warn-bg); color: var(--warn); font-size: .8rem; border-radius: 8px; padding: .35rem .5rem; margin-top: .5rem; }
 .steps { list-style: none; padding: 0; margin: .6rem 0; display: grid; gap: .45rem; }

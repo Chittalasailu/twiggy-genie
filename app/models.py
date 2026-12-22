@@ -139,6 +139,7 @@ class Confirmation(Base):
     eta_minutes: Mapped[int] = mapped_column(Integer)
     address: Mapped[dict] = mapped_column(JSON)
     second_confirmation_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    charges: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # fee and GST breakdown at preview time
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -154,7 +155,8 @@ class Order(Base):
     restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
     confirmation_id: Mapped[str] = mapped_column(ForeignKey("confirmations.id"), unique=True)
     items: Mapped[list] = mapped_column(JSON)
-    total: Mapped[int] = mapped_column(Integer)
+    total: Mapped[int] = mapped_column(Integer)  # item total
+    charges: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # None for orders placed before fees
     address: Mapped[dict] = mapped_column(JSON)
     prep_minutes: Mapped[int] = mapped_column(Integer)
     travel_minutes: Mapped[int] = mapped_column(Integer)

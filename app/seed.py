@@ -3,16 +3,32 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
 
 from . import config
 from .db import Base, engine, session_scope
 from .models import Dish, Restaurant
 
 
+# Columns added after the first deploy. create_all() makes new tables but never alters existing ones.
+_ADDED_COLUMNS = [("orders", "charges", "JSON"), ("confirmations", "charges", "JSON")]
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    add_missing_columns()
     seed_catalog()
+
+
+def add_missing_columns() -> list[str]:
+    added = []
+    existing = {t: {c["name"] for c in inspect(engine).get_columns(t)} for t, _, _ in _ADDED_COLUMNS}
+    with engine.begin() as conn:
+        for table, column, sql_type in _ADDED_COLUMNS:
+            if column not in existing[table]:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+                added.append(f"{table}.{column}")
+    return added
 
 
 def seed_catalog() -> int:

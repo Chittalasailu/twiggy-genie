@@ -150,13 +150,21 @@ function addEl(cls, html) {
 
 function addUser(text) { return addEl("msg user", esc(text)); }
 
+// Item total, then delivery fee, platform fee and GST; orders placed before fees existed have no charges.
+function chargeLines(c, cls) {
+  if (!c) return "";
+  return [["Items", c.item_total], ["Delivery fee", c.delivery_fee], ["Platform fee", c.platform_fee], ["GST", c.gst]]
+    .map(([k, v]) => `<div class="${cls} fee"><span>${k}</span><span>${rupees(v)}</span></div>`).join("");
+}
+function payable(x) { return x.charges ? x.charges.payable : x.total; }
+
 function previewCard(p) {
   const lines = p.items.map((i) =>
     `<div class="line"><span><span class="dot ${i.veg_type}"></span> ${i.quantity} × ${esc(i.name)}</span><span>${rupees(i.line_total)}</span></div>`).join("");
   const warn = p.requires_second_confirmation
     ? `<div class="warnbox">${esc(p.second_confirmation_reasons.join(" "))} Genie will ask once more after your yes.</div>` : "";
-  const el = addEl("card", `<h3>Order preview · ${esc(p.restaurant_name)}</h3>${lines}
-    <div class="line total"><span>Total · ~${p.eta_minutes} min</span><span>${rupees(p.total)}</span></div>
+  const el = addEl("card", `<h3>Order preview · ${esc(p.restaurant_name)}</h3>${lines}${chargeLines(p.charges, "line")}
+    <div class="line total"><span>To pay · ~${p.eta_minutes} min</span><span>${rupees(payable(p))}</span></div>
     <div class="small muted">Deliver to ${esc(p.delivery_address.line)} · preview valid ${Math.round(p.expires_in_seconds / 60)} min</div>${warn}
     <div class="buttons"><button class="primary" data-say="yes">Yes, place it</button><button class="ghost" data-say="Change something">Change</button></div>`);
   return el;
@@ -164,7 +172,7 @@ function previewCard(p) {
 
 function orderCard(o) {
   addEl("card", `<h3>Order ${esc(o.order_id)}</h3>
-    <div class="line"><span>${esc(o.restaurant_name)}</span><span>${rupees(o.total)}</span></div>
+    <div class="line"><span>${esc(o.restaurant_name)}</span><span>${rupees(payable(o))}</span></div>
     <div class="small muted">${statusLabel(o.status)} · about ${o.minutes_remaining} min to go</div>`);
 }
 
@@ -308,7 +316,8 @@ function renderCart(cart) {
     </div>`).join("");
   const warns = cart.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
   $("#cartBody").innerHTML = `${lines}
-    <div class="cart-total"><span>Total${cart.eta_minutes ? ` · ~${cart.eta_minutes} min` : ""}</span><span>${rupees(cart.total)}</span></div>
+    ${chargeLines(cart.charges, "cart-fee")}
+    <div class="cart-total"><span>To pay${cart.eta_minutes ? ` · ~${cart.eta_minutes} min` : ""}</span><span>${rupees(payable(cart))}</span></div>
     ${warns}
     <p class="small muted">Say “yes” to Genie's preview to order. Changing the cart here makes Genie preview again.</p>`;
 }

@@ -192,3 +192,87 @@ def test_orders_are_isolated_per_user(db):
     assert e.value.code == "ORDER_NOT_FOUND"
     assert commerce.list_orders(db, b) == []
     assert isinstance(db.get(User, a.id), User)
+
+
+# ------------------------------------------------------------------ charges, budget on payable, opening hours
+
+def test_charges_add_up_and_scale_with_distance(monkeypatch):
+    monkeypatch.setattr(config, "DELIVERY_BASE_FEE", 25)
+    monkeypatch.setattr(config, "DELIVERY_BASE_KM", 3.0)
+    monkeypatch.setattr(config, "DELIVERY_PER_KM", 7.0)
+    monkeypatch.setattr(config, "DELIVERY_FEE_CAP", 75)
+    monkeypatch.setattr(config, "PLATFORM_FEE", 5)
+    monkeypatch.setattr(config, "GST_PERCENT", 5.0)
+    near = commerce.charges_for(400, 2.0)
+    assert (near.delivery_fee, near.platform_fee, near.gst, near.payable) == (25, 5, 20, 450)
+    far = commerce.charges_for(400, 6.5)  # 3.5 km over the base: 25 + ceil(24.5)
+    assert far.delivery_fee == 50 and far.payable == 400 + 50 + 5 + 20
+    assert commerce.charges_for(400, 40.0).delivery_fee == 75  # capped
+    assert commerce.charges_for(0, 5.0).payable == 0
+
+
+def test_preview_and_order_carry_the_same_charges(db):
+    u = user(db, budget=5000)
+    commerce.add_to_cart(db, u, "D0001", 2)
+    cart = commerce.cart_out(db, u)
+    prev = commerce.preview_order(db, u)
+    c = prev.charges
+    assert prev.total == cart.total == c.item_total  # `total` stays the item total
+    assert c.payable == c.item_total + c.delivery_fee + c.platform_fee + c.gst
+    order = commerce.place_order(db, u, prev.confirmation_id)
+    assert order.total == prev.total and order.charges == c
+
+
+def test_second_confirmation_counts_fees(db):
+    """Item total inside the budget, but fees and GST take the payable amount over it: ask again."""
+    probe = user(db, budget=5000)
+    commerce.add_to_cart(db, probe, "D0001", 1)
+    c = commerce.preview_order(db, probe).charges
+    u = user(db, budget=c.item_total + 1)  # same city and address, so the same charges
+    commerce.add_to_cart(db, u, "D0001", 1)
+    prev = commerce.preview_order(db, u)
+    assert prev.total <= u.budget < prev.charges.payable
+    assert prev.requires_second_confirmation
+    with pytest.raises(CommerceError) as exc:
+        commerce.place_order(db, u, prev.confirmation_id)
+    assert exc.value.code == "SECOND_CONFIRMATION_REQUIRED"
+    assert commerce.place_order(db, u, prev.confirmation_id, second_confirmation=True).status == "PLACED"
+
+
+def test_schedule_status_handles_midnight(db):
+    from datetime import datetime, timezone
+    r = Restaurant(id="RX", name="Late", city="Pune", cuisine="X", description="", lat=0, lng=0, rating=4,
+                   open_hours="18:00-02:00", is_open=True, price_band=1)
+    at = lambda hh, mm: datetime(2026, 12, 22, hh, mm, tzinfo=commerce.IST).astimezone(timezone.utc)
+    assert commerce.schedule_status(r, at(1, 30)) == (True, "closes at 02:00")
+    assert commerce.schedule_status(r, at(10, 0)) == (False, "opens at 18:00")
+    assert commerce.schedule_status(r, at(19, 0))[0]
+
+
+def test_open_by_schedule_is_information_unless_enforced(db, monkeypatch):
+    u = user(db)
+    everyone = commerce.search_restaurants(db, u, limit=25)
+    by_hours = commerce.search_restaurants(db, u, open_by_schedule_only=True, limit=25)
+    assert all(r.open_by_schedule for r in by_hours.restaurants)
+    assert {r.id for r in by_hours.restaurants} <= {r.id for r in everyone.restaurants}
+    assert all(r.hours_note for r in everyone.restaurants)
+    assert all(r.is_open for r in everyone.restaurants)  # is_open decides ordering, not the schedule
+
+
+def test_missing_columns_are_added_to_an_old_database(tmp_path):
+    """The live Postgres was created before `charges` existed; startup must add the column."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from app import seed
+    old = create_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
+    with old.begin() as conn:
+        conn.execute(text("CREATE TABLE orders (id VARCHAR(40) PRIMARY KEY, total INTEGER)"))
+        conn.execute(text("CREATE TABLE confirmations (id VARCHAR(48) PRIMARY KEY, total INTEGER)"))
+    real = seed.engine
+    try:
+        seed.engine = old
+        assert sorted(seed.add_missing_columns()) == ["confirmations.charges", "orders.charges"]
+        assert seed.add_missing_columns() == []  # idempotent
+    finally:
+        seed.engine = real
+    assert "charges" in {c["name"] for c in inspect(old).get_columns("orders")}

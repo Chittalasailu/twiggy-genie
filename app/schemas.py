@@ -40,6 +40,10 @@ class RestaurantOut(BaseModel):
     description_flagged: bool = Field(
         description="True if instruction-like text was removed from the listing (possible prompt injection)"
     )
+    open_by_schedule: bool = Field(
+        default=True, description="Whether open_hours (IST) cover the current time. Information only: is_open decides "
+        "whether the restaurant takes orders.")
+    hours_note: str = Field(default="", description="e.g. 'closes at 23:00' or 'opens at 18:00'")
 
 
 class RestaurantHit(RestaurantOut):
@@ -77,12 +81,25 @@ class CartLine(BaseModel):
     added_by: str = ""
 
 
+class ChargesOut(BaseModel):
+    item_total: int = Field(description="Sum of the dishes, in rupees")
+    delivery_fee: int = Field(description="By road distance from the restaurant")
+    platform_fee: int
+    gst: int = Field(description="GST on the food")
+    payable: int = Field(description="What the user pays: item total + delivery fee + platform fee + GST")
+
+
+TOTAL_DOC = ("Item total in rupees: what price limits such as 'under ₹300' compare with. The amount the user pays, "
+             "with delivery fee, platform fee and GST, is charges.payable.")
+
+
 class CartOut(BaseModel):
     restaurant_id: Optional[str] = None
     restaurant_name: Optional[str] = None
     items: list[CartLine]
     item_count: int
-    total: int = Field(description="Rupees. No delivery fee or tax in this demo.")
+    total: int = Field(description=TOTAL_DOC)
+    charges: Optional[ChargesOut] = None
     eta_minutes: Optional[int] = None
     budget: int
     warnings: list[str] = Field(default_factory=list)
@@ -103,12 +120,13 @@ class PreviewOut(BaseModel):
     restaurant_id: str
     restaurant_name: str
     items: list[CartLine]
-    total: int
+    total: int = Field(description=TOTAL_DOC)
+    charges: ChargesOut
     eta_minutes: int
     delivery_address: AddressOut
     requires_second_confirmation: bool = Field(
-        description="True above ₹2,000 or above the user's budget: ask the user again, then call place_order "
-        "with second_confirmation=true"
+        description="True when the payable amount is above ₹2,000 or above the user's budget: ask the user again, "
+        "then call place_order with second_confirmation=true"
     )
     second_confirmation_reasons: list[str]
     instructions: str
@@ -125,7 +143,8 @@ class OrderOut(BaseModel):
     restaurant_id: str
     restaurant_name: str
     items: list[CartLine]
-    total: int
+    total: int = Field(description=TOTAL_DOC)
+    charges: Optional[ChargesOut] = Field(default=None, description="None for orders placed before fees were added")
     eta_minutes: int
     minutes_remaining: int
     placed_at: str

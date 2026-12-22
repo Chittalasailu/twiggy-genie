@@ -40,7 +40,8 @@
       const c = d.cart;
       $("#cart").innerHTML = c.items.length ? c.items.map((i) =>
         `<div class="dish"><span class="dot ${i.veg_type}"></span><span>${i.quantity} × ${esc(i.name)}${i.added_by ? ` <span class="small muted">(${esc(i.added_by)})</span>` : ""}</span><span>₹${i.line_total}</span></div>`).join("")
-        + `<div class="cart-total"><span>Total</span><span>₹${c.total}</span></div>`
+        + `<div class="cart-total"><span>Items</span><span>₹${c.total}</span></div>`
+        + (c.charges ? `<p class="small muted">₹${c.charges.payable} to pay with delivery ₹${c.charges.delivery_fee}, platform fee ₹${c.charges.platform_fee} and GST ₹${c.charges.gst}</p>` : "")
         : `<p class="empty">Empty. ${esc(d.host)} needs to pick a restaurant first by adding a dish.</p>`;
       if (!d.menu) { $("#menu").innerHTML = ""; return; }
       $("#menuTitle").textContent = `Menu · ${d.menu.restaurant.name}`;

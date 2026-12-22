@@ -47,6 +47,14 @@ AGENT_MCP_URL = os.getenv("AGENT_MCP_URL", "").strip()
 CONFIRMATION_TTL_SECONDS = int(os.getenv("CONFIRMATION_TTL_SECONDS", "300"))
 HIGH_VALUE_THRESHOLD = int(os.getenv("HIGH_VALUE_THRESHOLD", "2000"))
 MAX_QUANTITY_PER_LINE = int(os.getenv("MAX_QUANTITY_PER_LINE", "20"))
+
+# Charges on top of the item total. The budget and the ₹2,000 second confirmation compare the payable amount.
+DELIVERY_BASE_FEE = int(os.getenv("DELIVERY_BASE_FEE", "25"))     # covers the first DELIVERY_BASE_KM
+DELIVERY_BASE_KM = float(os.getenv("DELIVERY_BASE_KM", "3"))
+DELIVERY_PER_KM = float(os.getenv("DELIVERY_PER_KM", "7"))        # each road km after that
+DELIVERY_FEE_CAP = int(os.getenv("DELIVERY_FEE_CAP", "75"))
+PLATFORM_FEE = int(os.getenv("PLATFORM_FEE", "5"))
+GST_PERCENT = float(os.getenv("GST_PERCENT", "5"))                # GST on restaurant food in India
 MAX_DELIVERY_KM = float(os.getenv("MAX_DELIVERY_KM", "20"))
 ENFORCE_OPEN_HOURS = _bool("ENFORCE_OPEN_HOURS", False)
 DEFAULT_BUDGET = int(os.getenv("DEFAULT_BUDGET", "500"))

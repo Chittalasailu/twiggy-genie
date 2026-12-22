@@ -136,15 +136,15 @@ def api_search(
     max_price: Optional[int] = Query(default=None, ge=1), min_rating: Optional[float] = Query(default=None, ge=0, le=5),
     max_eta_minutes: Optional[int] = Query(default=None, ge=1), min_spice: Optional[int] = Query(default=None, ge=0, le=5),
     max_spice: Optional[int] = Query(default=None, ge=0, le=5), exclude_allergens: Optional[str] = None,
-    include_closed: bool = False, sort_by: str = "relevance", limit: int = Query(default=10, ge=1, le=25),
-    user: User = Depends(current_user), db: Session = DbDep,
+    include_closed: bool = False, open_by_schedule_only: bool = False, sort_by: str = "relevance",
+    limit: int = Query(default=10, ge=1, le=25), user: User = Depends(current_user), db: Session = DbDep,
 ):
     try:
         return commerce.search_restaurants(
             db, user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price, min_rating=min_rating,
             max_eta_minutes=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
             exclude_allergens=[a for a in (exclude_allergens or "").split(",") if a.strip()],
-            include_closed=include_closed, sort_by=sort_by, limit=limit)
+            include_closed=include_closed, open_by_schedule_only=open_by_schedule_only, sort_by=sort_by, limit=limit)
     except ValueError as exc:
         raise CommerceError("INVALID_INPUT", str(exc), 422) from exc
 

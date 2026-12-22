@@ -47,7 +47,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 72 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
+pytest -q                          # 78 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-client and injection tests were added)
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -122,12 +122,12 @@ order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/o
 
 | Tool | Input | Notes |
 |---|---|---|
-| `search_restaurants` | `query`, `cuisine`, `veg_only`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `exclude_allergens`, `include_closed`, `sort_by`, `limit` | Searches the user's city. Each hit carries matching dishes with `eta_minutes`. Dishes that break the user's diet or allergens are already removed (`hidden_for_profile` counts them). `exact_match: false` means only close matches were found. |
+| `search_restaurants` | `query`, `cuisine`, `veg_only`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `exclude_allergens`, `include_closed`, `open_by_schedule_only`, `sort_by`, `limit` | Searches the user's city. Each hit carries matching dishes with `eta_minutes`. Dishes that break the user's diet or allergens are already removed (`hidden_for_profile` counts them). `exact_match: false` means only close matches were found. Each restaurant has `open_by_schedule` and `hours_note` ("closes at 23:00") from `open_hours`. |
 | `get_menu` | `restaurant_id` | All 25 dishes, each with `allowed_for_you` and `blocked_reasons`; `can_order` is false for closed restaurants |
 | `add_to_cart` | `dish_id`, `quantity`, `replace_cart` | Refuses allergen and diet conflicts, closed restaurants, other cities. A cart holds one restaurant. |
-| `view_cart` | | Total, ETA, warnings (over budget, above ₹2,000, closed) |
-| `preview_order` | | Returns `confirmation_id` (5 minutes, only the newest one is valid) and `requires_second_confirmation` |
-| `place_order` | `confirmation_id`, `second_confirmation` | Fails without a valid, unexpired, unused id for the **current** cart. Above ₹2,000 or the budget it also needs `second_confirmation: true`. |
+| `view_cart` | | Item `total`, `charges` (delivery fee, platform fee, GST, `payable`), ETA, warnings (payable over budget or above ₹2,000, closed) |
+| `preview_order` | | Returns `confirmation_id` (5 minutes, only the newest one is valid), `charges` and `requires_second_confirmation` |
+| `place_order` | `confirmation_id`, `second_confirmation` | Fails without a valid, unexpired, unused id for the **current** cart. If the payable amount is above ₹2,000 or the budget it also needs `second_confirmation: true`. The order keeps the charges from the preview. |
 | `track_order` | `order_id` (optional) | Status and timeline |
 | `cancel_order` | `order_id`, `reason` | Only while `PLACED` or `ACCEPTED` |
 | `update_cart_item`, `clear_cart`, `list_orders`, `get_profile` | | Extras used for multi-turn edits and "your usual" |
@@ -245,6 +245,9 @@ How to read it:
 - **Repeats:** the 40 sample intents contain 13 distinct requests; 34 of them are repeats of 7 requests, as in
   the dataset.
 
+These LLM runs were made before charges were added; the rules-mode results below were re-run after (40/40 and
+15/15, 0 violations; 2 more sample orders now ask a second time, because fees take them over the budget).
+
 Per-intent tables: [`results_llm_live.md`](evals/results/results_llm_live.md) and
 [`results_llm_heldout_live.md`](evals/results/results_llm_heldout_live.md) (with a planner column and the models
 used). To rerun: `python evals/run_evals.py --base-url <url> --tag live --pace-tpm 200000`.
@@ -331,8 +334,39 @@ is optional. Any Docker host works the same way; the service listens on `$PORT`.
 ## Configuration
 
 See [`.env.example`](.env.example): database URL, LLM endpoint/key/model/prices, agent mode (`auto`, `llm`,
-`rules`), simulator speed, confirmation lifetime, and `ENFORCE_OPEN_HOURS` (off by default because `is_open` in
-the dataset is the source of truth and `open_hours` would close most restaurants when tests run at night IST).
+`rules`), simulator speed, confirmation lifetime, charges (`DELIVERY_BASE_FEE`, `DELIVERY_BASE_KM`,
+`DELIVERY_PER_KM`, `DELIVERY_FEE_CAP`, `PLATFORM_FEE`, `GST_PERCENT`), and `ENFORCE_OPEN_HOURS`.
+
+### Charges
+
+The cart, preview and order carry a breakdown next to the item `total`:
+
+| Charge | Rule (defaults) |
+|---|---|
+| Delivery fee | ₹25 for the first 3 road km, then ₹7 per km, capped at ₹75 |
+| Platform fee | ₹5 per order |
+| GST | 5% of the item total (the rate for restaurant food in India) |
+| `payable` | item total + delivery fee + platform fee + GST |
+
+Two numbers, on purpose:
+
+- **Price limits in a request ("under ₹300") compare with the item total.** That is how people read menu
+  prices, and it keeps the `total` field meaning what it meant before.
+- **The budget and the ₹2,000 second confirmation compare with `payable`**, the money that actually leaves the
+  user's account. In the sample evals, two biryanis for ₹456 on a ₹500 budget come to ₹559 to pay (₹75 delivery,
+₹5 platform fee, ₹23 GST), so Genie asks a second time before placing the order.
+
+The preview stores the charges with its confirmation, and the order copies them, so the user pays exactly what
+the preview showed. Orders placed before charges were added have `charges: null`. The two new columns are added
+to an existing database at startup (`app/seed.py`), because `create_all` never alters existing tables.
+
+### Opening hours
+
+`is_open` decides whether a restaurant takes orders: the dataset README calls it the source of truth. Enforcing
+`open_hours` would close every restaurant between 02:00 and 10:00 IST (108 open 10:00-23:00, 12 open
+18:00-02:00), so a grader running tests then would find nothing to order. The hours are still used: every
+restaurant carries `open_by_schedule` and `hours_note`, and `search_restaurants(open_by_schedule_only=true)`
+filters by them. `ENFORCE_OPEN_HOURS=true` makes the schedule a hard rule.
 
 ## Project layout
 
@@ -352,10 +386,12 @@ data/              the provided dataset
 
 ## Limitations
 
-- Prices have no delivery fee or tax, so "under ₹300" is compared with the item total.
-- One cart per user, one restaurant per cart.
+- Charges are a fixed demo rule (above). There are no surge fees, coupons or payments.
+- One cart per user, one restaurant per cart, as on Swiggy and Zomato: one rider collects from one kitchen, so
+  there is one ETA and one delivery fee. Adding a dish from another restaurant returns `DIFFERENT_RESTAURANT`,
+  and `replace_cart: true` starts a new cart. Friends ordering together use a group order on one restaurant.
 - The in-memory rate limiter is per process; use Redis or the platform's limits for several instances.
-- `open_hours` is not enforced by default (see Configuration).
+- `open_hours` is information, not a rule, unless `ENFORCE_OPEN_HOURS=true` (see Opening hours).
 - The LLM runs on Gemini's free tier, which has per-minute quotas and is sometimes slow (p95 12-18 s per turn).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows

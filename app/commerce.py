@@ -40,6 +40,7 @@ from .schemas import (
     AddressOut,
     CartLine,
     CartOut,
+    ChargesOut,
     DishOut,
     MenuOut,
     OrderOut,
@@ -72,21 +73,40 @@ class CommerceError(Exception):
 
 # --------------------------------------------------------------------------- helpers
 
-def _restaurant_open(r: Restaurant, now: Optional[datetime] = None) -> bool:
-    if not r.is_open:
-        return False
-    if not config.ENFORCE_OPEN_HOURS:
-        return True
+def schedule_status(r: Restaurant, now: Optional[datetime] = None) -> tuple[bool, str]:
+    """(open by open_hours right now in IST, short note such as 'closes at 23:00')."""
     now_ist = (now or utcnow()).astimezone(IST).time()
     try:
         start_s, end_s = r.open_hours.split("-")
         start = time.fromisoformat(start_s.strip())
         end = time.fromisoformat(end_s.strip())
     except ValueError:
-        return True
+        return True, ""
     if start <= end:
-        return start <= now_ist < end
-    return now_ist >= start or now_ist < end  # crosses midnight, e.g. 18:00-02:00
+        is_open = start <= now_ist < end
+    else:  # crosses midnight, e.g. 18:00-02:00
+        is_open = now_ist >= start or now_ist < end
+    return is_open, (f"closes at {end_s.strip()}" if is_open else f"opens at {start_s.strip()}")
+
+
+def _restaurant_open(r: Restaurant, now: Optional[datetime] = None) -> bool:
+    """Can take orders. is_open is the rule (dataset README); open_hours only when ENFORCE_OPEN_HOURS is on."""
+    if not r.is_open:
+        return False
+    if not config.ENFORCE_OPEN_HOURS:
+        return True
+    return schedule_status(r, now)[0]
+
+
+def charges_for(item_total: int, dist_km: float) -> ChargesOut:
+    """Delivery fee by road distance (base fee for the first km, then per km, capped), platform fee, GST on food."""
+    if item_total <= 0:
+        return ChargesOut(item_total=0, delivery_fee=0, platform_fee=0, gst=0, payable=0)
+    extra_km = max(0.0, dist_km - config.DELIVERY_BASE_KM)
+    delivery = min(config.DELIVERY_FEE_CAP, config.DELIVERY_BASE_FEE + math.ceil(extra_km * config.DELIVERY_PER_KM))
+    gst = int(round(item_total * config.GST_PERCENT / 100))
+    return ChargesOut(item_total=item_total, delivery_fee=delivery, platform_fee=config.PLATFORM_FEE, gst=gst,
+                      payable=item_total + delivery + config.PLATFORM_FEE + gst)
 
 
 def _distance(user: User, r: Restaurant) -> float:
@@ -96,10 +116,12 @@ def _distance(user: User, r: Restaurant) -> float:
 def restaurant_out(user: User, r: Restaurant) -> RestaurantOut:
     dist = _distance(user, r)
     desc, flagged = sanitize_listing_text(r.description)
+    by_schedule, hours_note = schedule_status(r)
     return RestaurantOut(
         id=r.id, name=r.name, city=r.city, cuisine=r.cuisine, rating=r.rating, price_band=r.price_band,
         is_open=_restaurant_open(r), open_hours=r.open_hours, distance_km=round(dist, 1),
         travel_minutes=travel_minutes(dist), description=desc, description_flagged=flagged,
+        open_by_schedule=by_schedule, hours_note=hours_note,
     )
 
 
@@ -187,6 +209,7 @@ def search_restaurants(
     max_spice: Optional[int] = None,
     exclude_allergens: Optional[list[str]] = None,
     include_closed: bool = False,
+    open_by_schedule_only: bool = False,
     city: Optional[str] = None,
     sort_by: str = "relevance",
     limit: int = 10,
@@ -206,6 +229,8 @@ def search_restaurants(
     candidates = []  # (restaurant, dist, [(score, dish)])
     for r in rows:
         if not include_closed and not _restaurant_open(r):
+            continue
+        if open_by_schedule_only and not schedule_status(r)[0]:
             continue
         if cuisine_l and cuisine_l not in r.cuisine.lower() and r.cuisine.lower() not in cuisine_l:
             continue
@@ -284,7 +309,7 @@ def search_restaurants(
         query=query, cuisine=cuisine, veg_only=veg_only or None, max_price=max_price, min_rating=min_rating,
         max_eta_minutes=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
         exclude_allergens=extra or None, profile_diet=user.diet, profile_allergens=list(user.allergens or []) or None,
-        include_closed=include_closed or None, sort_by=sort_by,
+        include_closed=include_closed or None, open_by_schedule_only=open_by_schedule_only or None, sort_by=sort_by,
     ).items() if v is not None}
     return SearchOut(
         city=city_name, restaurants=hits[:limit], total_restaurants=len(hits), applied_filters=filters,
@@ -358,18 +383,22 @@ def cart_out(db: Session, user: User, cart: Optional[Cart] = None) -> CartOut:
         for i in cart.items
     ]
     total = sum(x.line_total for x in lines)
-    eta = None
+    eta = charges = None
     if r is not None:
-        eta = eta_minutes(max(i.dish.prep_minutes for i in cart.items), _distance(user, r))
+        dist = _distance(user, r)
+        eta = eta_minutes(max(i.dish.prep_minutes for i in cart.items), dist)
+        charges = charges_for(total, dist)
+    payable = charges.payable if charges else total
     warnings = []
-    if total > user.budget:
-        warnings.append(f"Total ₹{total} is above your budget of ₹{user.budget}.")
-    if total > config.HIGH_VALUE_THRESHOLD:
-        warnings.append(f"Total ₹{total} is above ₹{config.HIGH_VALUE_THRESHOLD}; the order needs a second confirmation.")
+    if payable > user.budget:
+        warnings.append(f"Payable ₹{payable} is above your budget of ₹{user.budget}.")
+    if payable > config.HIGH_VALUE_THRESHOLD:
+        warnings.append(f"Payable ₹{payable} is above ₹{config.HIGH_VALUE_THRESHOLD}; the order needs a second confirmation.")
     if r is not None and not _restaurant_open(r):
         warnings.append(f"{r.name} is closed now; this cart cannot be ordered.")
     return CartOut(restaurant_id=r.id if r else None, restaurant_name=r.name if r else None, items=lines,
-                   item_count=sum(x.quantity for x in lines), total=total, eta_minutes=eta, budget=user.budget,
+                   item_count=sum(x.quantity for x in lines), total=total, charges=charges, eta_minutes=eta,
+                   budget=user.budget,
                    warnings=warnings, version=cart.version)
 
 
@@ -458,11 +487,12 @@ def preview_order(db: Session, user: User) -> PreviewOut:
     for item in cart.items:  # re-check: the profile may have changed after items were added
         _guard_dish(user, item.dish)
     view = cart_out(db, user, cart)
-    reasons = []
-    if view.total > config.HIGH_VALUE_THRESHOLD:
-        reasons.append(f"Total ₹{view.total} is above ₹{config.HIGH_VALUE_THRESHOLD}.")
-    if view.total > user.budget:
-        reasons.append(f"Total ₹{view.total} is above the budget of ₹{user.budget}.")
+    payable = view.charges.payable
+    reasons = []  # money leaving the user's account decides, so fees and GST count
+    if payable > config.HIGH_VALUE_THRESHOLD:
+        reasons.append(f"Payable ₹{payable} is above ₹{config.HIGH_VALUE_THRESHOLD}.")
+    if payable > user.budget:
+        reasons.append(f"Payable ₹{payable} is above the budget of ₹{user.budget}.")
     now = utcnow()
     # Only the newest preview is valid: expire any older unused ones for this user.
     db.execute(
@@ -474,7 +504,8 @@ def preview_order(db: Session, user: User) -> PreviewOut:
     conf = Confirmation(
         id=new_id("cnf", 18), user_id=user.id, restaurant_id=r.id, cart_fingerprint=_fingerprint(cart),
         items=[x.model_dump() for x in view.items], total=view.total, eta_minutes=view.eta_minutes or 0,
-        address=address_of(user).model_dump(), second_confirmation_reasons=reasons, created_at=now,
+        address=address_of(user).model_dump(), second_confirmation_reasons=reasons, charges=view.charges.model_dump(),
+        created_at=now,
         expires_at=now + timedelta(seconds=config.CONFIRMATION_TTL_SECONDS),
     )
     db.add(conf)
@@ -488,7 +519,7 @@ def preview_order(db: Session, user: User) -> PreviewOut:
                         "this confirmation_id.")
     return PreviewOut(
         confirmation_id=conf.id, expires_at=_iso(conf.expires_at), expires_in_seconds=config.CONFIRMATION_TTL_SECONDS,
-        restaurant_id=r.id, restaurant_name=r.name, items=view.items, total=view.total,
+        restaurant_id=r.id, restaurant_name=r.name, items=view.items, total=view.total, charges=view.charges,
         eta_minutes=conf.eta_minutes, delivery_address=address_of(user), requires_second_confirmation=bool(reasons),
         second_confirmation_reasons=reasons, instructions=instructions,
     )
@@ -535,7 +566,7 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
     prep = max(i.dish.prep_minutes for i in cart.items)
     order = Order(
         id=order_id, user_id=user.id, restaurant_id=r.id, confirmation_id=conf.id, items=conf.items,
-        total=conf.total, address=conf.address, prep_minutes=prep, travel_minutes=travel_minutes(dist),
+        total=conf.total, charges=conf.charges, address=conf.address, prep_minutes=prep, travel_minutes=travel_minutes(dist),
         eta_minutes=eta_minutes(prep, dist), status="PLACED", placed_at=now, updated_at=now,
     )
     order.events.append(OrderEvent(status="PLACED", at=now))
@@ -588,7 +619,8 @@ def order_out(order: Order, r: Optional[Restaurant] = None) -> OrderOut:
     return OrderOut(
         order_id=order.id, status=order.status, restaurant_id=order.restaurant_id,
         restaurant_name=r.name if r else order.restaurant_id, items=[CartLine(**i) for i in order.items],
-        total=order.total, eta_minutes=order.eta_minutes, minutes_remaining=remaining, placed_at=_iso(order.placed_at),
+        total=order.total, charges=ChargesOut(**order.charges) if order.charges else None,
+        eta_minutes=order.eta_minutes, minutes_remaining=remaining, placed_at=_iso(order.placed_at),
         timeline=[TimelineEntry(status=e.status, at=_iso(e.at)) for e in order.events],
         delivery_address=AddressOut(**order.address), can_cancel=order.status in CANCELLABLE,
         cancel_reason=order.cancel_reason,

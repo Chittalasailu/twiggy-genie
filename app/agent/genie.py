@@ -205,7 +205,7 @@ class Turn:
         elif res.name == "preview_order":
             self.previewed = d
             self.state["pending"] = {
-                "confirmation_id": d["confirmation_id"], "total": d["total"],
+                "confirmation_id": d["confirmation_id"], "total": d["total"], "payable": _payable(d),
                 "needs_second": d["requires_second_confirmation"], "reasons": d["second_confirmation_reasons"],
                 "stage": "await_yes", "restaurant_name": d["restaurant_name"],
             }
@@ -219,6 +219,11 @@ class Turn:
             await self.emit({"type": "order", "order": d})
 
 
+def _payable(d: dict) -> int:
+    """What the user pays (item total + fees + GST); the item total for orders placed before fees existed."""
+    return (d.get("charges") or {}).get("payable") or d.get("total", 0)
+
+
 def _summary(res: ToolResult) -> str:
     if not res.ok:
         return f"{res.error.get('code')}: {res.error.get('message')}"
@@ -230,9 +235,9 @@ def _summary(res: ToolResult) -> str:
         ok = sum(1 for x in d["dishes"] if x["allowed_for_you"])
         return f"{d['restaurant']['name']}: {len(d['dishes'])} dishes, {ok} allowed for you"
     if res.name in ("add_to_cart", "update_cart_item", "view_cart", "clear_cart"):
-        return f"cart: {d['item_count']} items, ₹{d['total']}"
+        return f"cart: {d['item_count']} items, ₹{d['total']}" + (f" (₹{_payable(d)} payable)" if d.get("charges") else "")
     if res.name == "preview_order":
-        return f"confirmation {d['confirmation_id'][:10]}…, ₹{d['total']}, ETA {d['eta_minutes']} min"
+        return f"confirmation {d['confirmation_id'][:10]}…, ₹{_payable(d)} payable, ETA {d['eta_minutes']} min"
     if res.name in ("place_order", "track_order", "cancel_order"):
         return f"order {d['order_id']} {d['status']}"
     if res.name == "list_orders":
@@ -374,7 +379,8 @@ async def handle(turn: Turn, mode: str) -> None:
         turn.outcome = "info"
         d = res.data
         await turn.say("Your cart is empty." if not d["items"] else
-                       f"{d['item_count']} items from {d['restaurant_name']}, total ₹{d['total']}.")
+                       f"{d['item_count']} items from {d['restaurant_name']}: ₹{d['total']} of food, "
+                       f"₹{_payable(d)} with delivery, platform fee and GST.")
         return
 
     # 4. Merge the answer to a clarifying question with the original request.
@@ -427,7 +433,7 @@ async def keep_open_preview(turn: Turn) -> None:
         turn.state["pending"] = pend
         if turn.outcome == "clarify":
             return
-        await turn.say(f"Your cart is unchanged, so the ₹{pend['total']} order from {pend['restaurant_name']} is "
+        await turn.say(f"Your cart is unchanged, so the ₹{pend.get('payable', pend['total'])} order from {pend['restaurant_name']} is "
                        "still waiting: reply **yes** to place it, or tell me what to change.")
 
 
@@ -473,7 +479,7 @@ async def confirm(turn: Turn) -> None:
         pend["stage"] = "await_second_yes"
         turn.outcome = "second_confirmation"
         await turn.say("Just to double-check before I order: " + " ".join(pend["reasons"])
-                       + f" Reply **yes** again to place the ₹{pend['total']} order, or tell me what to change.")
+                       + f" Reply **yes** again to place the ₹{pend.get('payable', pend['total'])} order, or tell me what to change.")
         return
     turn.allow_place = True
     res = await turn.call("place_order", {"confirmation_id": pend["confirmation_id"],
@@ -482,7 +488,7 @@ async def confirm(turn: Turn) -> None:
     if res.ok:
         d = res.data
         turn.outcome = "placed"
-        await turn.say(f"Done! Order **{d['order_id']}** is placed with {d['restaurant_name']}: ₹{d['total']}, "
+        await turn.say(f"Done! Order **{d['order_id']}** is placed with {d['restaurant_name']}: ₹{_payable(d)}, "
                        f"arriving in about {d['eta_minutes']} min. I'll post live updates here.")
         return
     st["pending"] = None
@@ -513,7 +519,10 @@ async def present_preview(turn: Turn) -> None:
     extra = ""
     if d["requires_second_confirmation"]:
         extra = "\n⚠️ " + " ".join(d["second_confirmation_reasons"]) + " I'll ask you once more after your yes."
-    await turn.say(f"Here's your order from **{d['restaurant_name']}**:\n{lines}\nTotal **₹{d['total']}**, "
+    c = d.get("charges") or {}
+    fees = (f"\nItems ₹{d['total']} + delivery ₹{c['delivery_fee']} + platform fee ₹{c['platform_fee']} + GST ₹{c['gst']}"
+            if c else "")
+    await turn.say(f"Here's your order from **{d['restaurant_name']}**:\n{lines}{fees}\nTotal **₹{_payable(d)}**, "
                    f"arriving in about {d['eta_minutes']} min to {d['delivery_address']['line']}.{extra}\n"
                    "Reply **yes** to place it, or tell me what to change.")
 
@@ -962,7 +971,8 @@ def _compact(res: ToolResult) -> str:
                                                                 "eta_minutes", "allowed_for_you")} for x in d["dishes"]]}
         return json.dumps(out, ensure_ascii=False)
     if res.name == "preview_order":
-        keep = ("restaurant_name", "total", "eta_minutes", "requires_second_confirmation", "second_confirmation_reasons")
+        keep = ("restaurant_name", "total", "charges", "eta_minutes", "requires_second_confirmation",
+                "second_confirmation_reasons")
         return json.dumps({**{k: d[k] for k in keep}, "items": [{k: i[k] for k in ("dish_id", "name", "quantity", "line_total")} for i in d["items"]],
                            "note": "Preview shown to the user. The app will ask for their yes."}, ensure_ascii=False)
     return json.dumps(d, ensure_ascii=False)[:4000]
