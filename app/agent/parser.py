@@ -48,6 +48,93 @@ AFFIRM = re.compile(
 DENY = re.compile(r"^\s*(no|n|nope|nah|nahi|nahin|na|don'?t|do not|stop|wait|hold on|not now|cancel( it| that)?|never ?mind|leave it|rehne do)\b", re.IGNORECASE)
 
 
+_DONT_CANCEL = re.compile(r"\b(don'?t|do not|never|not)\s+(?:\w+\s+){0,2}cancel|\bcancel\s+(mat|nahi|nahin)\b")
+
+# ---- foods to avoid
+_ALLERGEN_WORD = (r"(?:peanuts?|groundnuts?|tree ?nuts?|nuts?|cashews?|almonds?|pistachios?|walnuts?|kaju|badam|dairy|milk|"
+                  r"lactose|cheese|ghee|cream|gluten|wheat|maida|soy|soya|tofu|eggs?|anda|shellfish|prawns?|shrimps?|crabs?|"
+                  r"lobsters?|seafood)")
+_MEAT = r"(?:meat|non[- ]?veg)"
+_ALLERGY_BEFORE = (r"(?:allergic to|allerg(?:y|ies) (?:to|is|are)|allerg(?:y|ies)\s*:|intolerant (?:to|of)|sensitive to|"
+                   r"reaction to|react to)")
+_AVOID_BEFORE = (r"(?:no|not|without|avoid|avoiding|exclude|excluding|except|zero|minus|bina|skip|free (?:of|from)|"
+                 r"(?:any|every)thing but|other than|leave out|stay away from|"
+                 r"nothing (?:with|containing|that has)|"
+                 r"(?:can'?t|cannot|can not|don'?t|do not|never|won'?t)(?: really)? "
+                 r"(?:want to eat|have|eat|take|tolerate|digest|want|like|add|include|put|use)|hate|dislike|not a fan of)")
+_ALLERGY_AFTER = (r"(?:[- ]?free\b|[- ]allerg(?:y|ies|ic)\b|[- ]intoleran(?:t|ce)\b|[- ]sensitiv(?:e|ity)\b|"
+                  r" makes? me (?:sick|ill|unwell)\b| (?:se )?(?:allergy|nahi|nahin|mat)\b)")
+_NOT_ALLERGIC = re.compile(rf"\b(?:not|no longer) allergic to(?: any)? \w+|\bno {_ALLERGEN_WORD} allerg(?:y|ies)\b"
+                           r"|\bno allerg(?:y|ies)\b(?: to \w+)?")
+_VEG = re.compile(r"\b(vegetarian|pure veg|i am veg|i'?m veg|veg only|only veg|shakahari)\b")
+_NOT_VEG = re.compile(r"\bnon[- ]?veg(?:etarian)?\b|\bnot (?:a |pure )?veg(?:etarian)?\b")
+_VEGAN = re.compile(r"(?<!not )(?<!not a )\b(vegan|plant[- ]based)\b")
+
+# Common foods the catalog does not have. Words that are in the catalog are ignored, so this stays safe if it grows.
+_OFF_MENU = re.compile(
+    r"\b(pizzas?|burgers?|sushi|pastas?|spaghetti|lasagn[ae]|ramen|momos?|dumplings?|shawarmas?|sandwich(?:es)?|tacos?|"
+    r"burritos?|nachos|kebabs?|kababs?|samosas?|naans?|rotis?|chapatis?|kulchas?|pakoras?|bhajiyas?|poha|uttapams?|"
+    r"pongal|appams?|fries|steaks?|soups?|pancakes?|waffles?|do(?:ugh)?nuts?|cakes?|pastr(?:y|ies)|cookies?|"
+    r"ice[- ]?creams?|kulfis?|jalebis?|halwa|kheer|laddus?|barfis?|lassis?|coffee|tea|chai|juices?|milkshakes?|"
+    r"haleem|korma|vindaloo|rajma|spring rolls?|falafels?|hummus|croissants?|bagels?|hot dogs?|risotto|pad thai)\b")
+
+
+@lru_cache(maxsize=4)
+def _avoid_patterns(dish_words: frozenset) -> tuple[re.Pattern, re.Pattern, re.Pattern]:
+    """(allergy + foods, avoid + foods, foods + allergy). Each `foods` group is a list such as 'eggs, milk or nuts'."""
+    dish = r"(?:" + "|".join(sorted(map(re.escape, dish_words), key=len, reverse=True)) + r")(?:e?s)?\b"
+    allergen = rf"(?:{_ALLERGEN_WORD}|{_MEAT})\b"
+    lead = r"(?:(?:any|the|all|to|no|with)\s+){0,2}"
+    # "no dairy, egg biryani please": an allergen word that starts a dish name is not part of the list.
+    more = (rf"(?:\s*(?:,|/|&|\band\b|\bor\b|\bnor\b|\baur\b|\bya\b)+\s*(?:(?:and|or)\s+)?{lead}{allergen}(?!\s+{dish})"
+            rf"|\s+n?or\s+{lead}{dish}(?:\s+{dish})*)*")
+    first = rf"{lead}(?:{allergen}|{dish}(?:\s+{dish})*)"
+    return (re.compile(rf"\b{_ALLERGY_BEFORE}\s*(?P<foods>{first}{more})"),
+            re.compile(rf"\b{_AVOID_BEFORE}\s+(?P<foods>{first}{more})"),
+            re.compile(rf"\b(?P<foods>{allergen}{more}){_ALLERGY_AFTER}"))
+
+
+def _read_avoided_foods(p: "Parsed", t: str, dish_words: frozenset) -> str:
+    """Fill p.allergens, p.avoid, p.avoid_always and p.diet from "no X", "allergic to X, Y and Z", "X makes me sick"...
+    Returns the text without those phrases."""
+    t = _NOT_ALLERGIC.sub(" ; ", t)
+    found: list[str] = []
+
+    def read(foods: str, allergy: bool) -> None:
+        avoid = p.avoid_always if allergy else p.avoid
+        for part in re.split(r",|/|&|\b(?:and|or|nor|aur|ya)\b", foods):
+            part = re.sub(r"^\s*(?:(?:any|the|all|to|no|with)\s+)*", "", part).strip()
+            if not part:
+                continue
+            if re.fullmatch(_MEAT, part):
+                p.diet = "veg"
+            elif re.fullmatch(_ALLERGEN_WORD, part):
+                found.append(part)
+                if part == "seafood":  # the shellfish label does not cover fish
+                    avoid.append("fish")
+            elif allergy and part in ("paneer", "butter"):
+                found.append(part)
+            else:
+                avoid.append(part)
+
+    allergy_first, avoid_first, allergy_last = _avoid_patterns(dish_words)
+    for rx, allergy in ((allergy_first, True), (allergy_last, True), (avoid_first, False)):
+        for m in rx.finditer(t):
+            read(m.group("foods"), allergy)
+        t = rx.sub(" ; ", t)
+    m = re.search(rf"\b{_ALLERGY_BEFORE}\s*([a-z]+)", t)
+    if m:
+        p.unchecked_allergy = m.group(1)
+        t = t.replace(m.group(0), " ; ")
+    if re.search(r"\b(celiac|coeliac)\b", t):
+        found.append("gluten")
+    if re.search(r"\beggless\b", t):
+        found.append("egg")
+    singular = [w if w in ("tree nuts", "nuts") else re.sub(r"(?<=[a-z]{2})s$", "", w) for w in found]
+    p.allergens = normalize_allergens(["tree nut" if w == "treenut" else w for w in singular])
+    return t
+
+
 @dataclass
 class Parsed:
     text: str
@@ -67,6 +154,10 @@ class Parsed:
     less_spicy: bool = False
     more_spicy: bool = False
     allergens: list[str] = field(default_factory=list)
+    avoid: list[str] = field(default_factory=list)  # dish words to leave out of this request ("no paneer")
+    avoid_always: list[str] = field(default_factory=list)  # the same, stated as an allergy
+    unchecked_allergy: Optional[str] = None  # an allergy the catalog has no label for ("sesame")
+    off_menu: list[str] = field(default_factory=list)  # foods no restaurant sells ("pizza")
     diet: Optional[str] = None
     cuisine: Optional[str] = None
     category: Optional[str] = None
@@ -81,7 +172,8 @@ class Parsed:
     @property
     def has_food_anchor(self) -> bool:
         return bool(self.cuisine or self.category or self.dish_query or self.restaurant_query or self.spice
-                     or self.wants_usual or self.diet or self.allergens or self.max_total or self.max_eta)
+                     or self.wants_usual or self.diet or self.allergens or self.max_total or self.max_eta
+                     or self.avoid or self.avoid_always or self.off_menu)
 
     @property
     def is_modification(self) -> bool:
@@ -90,7 +182,7 @@ class Parsed:
 
     def summary(self) -> dict:
         keys = ["quantity", "max_total", "max_eta", "spice", "allergens", "diet", "cuisine", "category", "dish_query",
-                "restaurant_query", "swap_target", "remove_target"]
+                "restaurant_query", "swap_target", "remove_target", "avoid", "avoid_always", "off_menu"]
         return {k: getattr(self, k) for k in keys if getattr(self, k) not in (None, [], False)}
 
 
@@ -124,7 +216,7 @@ def _stem(w: str) -> str:
 
 
 def parse(text: str) -> Parsed:
-    raw = text.strip()
+    raw = text.strip().replace("\u2019", "'")
     t = " " + re.sub(r"\s+", " ", raw.lower().replace("₹", " rs ").replace("rs.", "rs ")) + " "
     p = Parsed(text=raw)
 
@@ -132,7 +224,8 @@ def parse(text: str) -> Parsed:
     p.deny = bool(DENY.match(raw)) and not p.affirm
     p.greeting = bool(re.match(r"^\s*(hi|hello|hey|namaste|hola|yo|good (morning|evening|afternoon))\b[\s!.]*$", raw, re.I))
     p.wants_track = bool(re.search(r"\b(track|where is|where's|status|kab aayega|kahan hai|how long|eta of my)\b", t))
-    p.wants_cancel = bool(re.search(r"\bcancel\b", t)) and bool(re.search(r"\border\b|\bit\b|\bthat\b|\bmy\b", t))
+    p.wants_cancel = bool(re.search(r"\bcancel\b", t)) and bool(re.search(r"\border\b|\bit\b|\bthat\b|\bmy\b", t)) \
+        and not _DONT_CANCEL.search(t)
     p.wants_cart = bool(re.search(r"\b(show|view|what'?s in|see)\b.*\bcart\b|^\s*cart\s*$", t))
     p.wants_clear = bool(re.search(r"\b(clear|empty)\b.*\bcart\b", t))
     p.wants_usual = bool(re.search(r"\b(usual|same as (last|before)|repeat (my )?(last )?order|wahi|the regular)\b", t))
@@ -149,38 +242,30 @@ def parse(text: str) -> Parsed:
     if m:
         p.max_eta = int(m.group(1))
 
-    # ---- allergens (strip the phrases so 'no egg' is not read as a dish)
-    allergen_words = r"(peanuts?|groundnuts?|tree ?nuts?|nuts?|cashews?|almonds?|dairy|milk|lactose|gluten|wheat|soy|soya|eggs?|shellfish|prawns?|shrimps?|crabs?|seafood)"
-    found = []
-    patterns = [
-        rf"\b(?:no|without|avoid|exclude|zero|minus|bina)\s+{allergen_words}\b",
-        rf"\b{allergen_words}[- ]free\b",
-        rf"\ballergic to\s+{allergen_words}(?:\s*(?:and|,|&)\s*{allergen_words})?",
-        rf"\b{allergen_words}\s+allerg(?:y|ic)\b",
-        rf"\b{allergen_words}\s+(?:nahi|nahin|mat)\b",
-        rf"\bcan'?t (?:have|eat)\s+{allergen_words}\b",
-    ]
-    for pat in patterns:
-        for mm in re.finditer(pat, t):
-            for g in mm.groups():
-                if g:
-                    found.append(g)
-            t = t.replace(mm.group(0), " ")
-    try:
-        p.allergens = normalize_allergens(found)
-    except ValueError:
-        p.allergens = []
+    # ---- foods to avoid (the phrases are stripped so 'no egg' is not read as a dish)
+    dish_words, restaurants = catalog_vocab()
+    t = _read_avoided_foods(p, t, dish_words)
 
     # ---- diet
     if re.search(r"\bjain\b", t):
         p.diet = "jain"
     elif re.search(r"\b(eggetarian|egg ?only)\b", t):
         p.diet = "eggetarian"
-    elif re.search(r"\b(vegetarian|pure veg|i am veg|i'?m veg|veg only|only veg|shakahari|no meat)\b", t):
+    elif _VEG.search(_NOT_VEG.sub(" ", t)):
         p.diet = "veg"
+    if _VEGAN.search(t):  # no vegan label in the catalog: vegetarian without dairy or egg
+        p.diet = p.diet if p.diet == "jain" else "veg"
+        p.allergens += [a for a in ("dairy", "egg") if a not in p.allergens]
+
+    # ---- foods no Twiggy restaurant sells ("pizza"), read before spice so "hot dog" is not "hot"
+    for m in _OFF_MENU.finditer(t):
+        if not set(re.findall(r"[a-z]+", m.group(0))) & dish_words and m.group(0) not in p.off_menu:
+            p.off_menu.append(m.group(0))
+    for food in p.off_menu:
+        t = t.replace(food, " ")
 
     # ---- spice
-    if re.search(r"\b(less spicy|not spicy|not too spicy|non[- ]spicy|mild|less teekha|kam teekha|kam spicy|no spice)\b", t):
+    if re.search(r"\b(less spicy|not spicy|not too spicy|nothing (?:too )?spicy|(?:don'?t|do not) (?:want|like) (?:anything |it )?(?:too )?spicy|non[- ]spicy|mild|less teekha|kam teekha|kam spicy|no spice)\b", t):
         p.spice = "mild"
         p.less_spicy = bool(re.search(r"\bless\b|\bkam\b", t))
     elif re.search(r"\b(more spicy|spicier|extra spicy)\b", t):
@@ -219,7 +304,6 @@ def parse(text: str) -> Parsed:
                     p.quantity = NUMBER_WORDS[m.group(1)]
 
     # ---- restaurant
-    dish_words, restaurants = catalog_vocab()
     m = re.search(r"\bfrom\s+([a-z][a-z' ]+?\s*\d*)\s*(?:,|\.|$|\bwhatever\b|\band\b|\bplease\b|\bfor\b)", t.strip() + " ")
     if m:
         p.restaurant_query = m.group(1).strip()
