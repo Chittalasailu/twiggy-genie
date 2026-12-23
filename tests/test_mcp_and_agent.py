@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.agent import genie
-from app.agent.llm import LlmReply
+from app.agent.llm import LlmError, LlmReply
 from app.agent.mcp_client import McpTools
 from app.db import session_scope
 from app.models import Order
@@ -156,10 +156,15 @@ class ScriptedLlm:
 
     def __init__(self, steps):
         self.steps = list(steps)
+        self.seconds = []  # time limit passed with each step
 
-    async def __call__(self, messages, tools, on_text, prefer=None):
+    async def __call__(self, messages, tools, on_text, prefer=None, seconds=None):
+        self.seconds.append(seconds)
         assert all(t["function"]["name"] != "place_order" for t in tools), "place_order must not be offered to the LLM"
         step = self.steps.pop(0) if self.steps else {"content": "Done."}
+        await asyncio.sleep(step.get("delay", 0))
+        if step.get("error"):
+            raise LlmError(step["error"])
         if step.get("content"):
             await on_text(step["content"])
         calls = [{"id": f"c{i}", "name": n, "arguments": json.dumps(a)} for i, (n, a) in enumerate(step.get("calls", []))]
@@ -194,3 +199,31 @@ def test_llm_cart_always_ends_in_preview_and_code_places_on_yes(base_url, make_u
     assert outs[0]["outcome"] == "preview" and any(e["type"] == "preview" for e in events)
     outs, events, _ = chat(base_url, tok, ["yes"], sid=outs[0]["session_id"])
     assert outs[0]["outcome"] == "placed" and len(orders_of(uid)) == 1
+
+
+def test_llm_failure_after_adding_a_dish_does_not_add_it_twice(base_url, make_user, monkeypatch):
+    tok = make_user(diet="veg", allergens=[], city="Bengaluru", budget=1000)["token"]
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    monkeypatch.setattr(genie, "stream_chat", ScriptedLlm([
+        {"calls": [("add_to_cart", {"dish_id": "D0001"})]},
+        {"error": "gemini-x: ReadTimeout"},
+    ]))
+    outs, events, _ = chat(base_url, tok, ["a masala dosa"])
+    assert outs[0]["outcome"] == "preview"
+    items = [e for e in events if e["type"] == "preview"][-1]["preview"]["items"]
+    assert [(i["dish_id"], i["quantity"]) for i in items] == [("D0001", 1)]
+    assert sum(e["type"] == "tool_call" and e["name"] == "add_to_cart" for e in events) == 1
+
+
+def test_time_limit_is_shared_by_all_steps_of_a_message(base_url, make_user, monkeypatch):
+    tok = make_user(diet="veg", allergens=[], city="Bengaluru", budget=1000)["token"]
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    scripted = ScriptedLlm([
+        {"calls": [("view_cart", {})], "delay": 0.3},
+        {"calls": [("add_to_cart", {"dish_id": "D0001"})]},
+        {"content": "Added."},
+    ])
+    monkeypatch.setattr(genie, "stream_chat", scripted)
+    chat(base_url, tok, ["a masala dosa"])
+    assert scripted.seconds[0] == genie.config.LLM_TURN_SECONDS
+    assert scripted.seconds[1] <= scripted.seconds[0] - 0.25

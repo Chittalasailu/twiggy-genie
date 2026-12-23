@@ -105,7 +105,11 @@ LLM_REASONING_EFFORT = _per_model(os.getenv("LLM_REASONING_EFFORT", ""))
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))  # longest wait between streamed chunks
 # Per-model override of LLM_TIMEOUT_SECONDS, e.g. gemini-3.8-flash=25
 LLM_MODEL_TIMEOUTS = {k: float(v) for k, v in _per_model(os.getenv("LLM_MODEL_TIMEOUTS", "")).items()}
-LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip the LLM this long after a failure
+LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip a model this long after an error reply
+# Shorter pause after a timeout: one slow reply should not switch the LLM off for the next few messages.
+LLM_TIMEOUT_COOLDOWN_SECONDS = float(os.getenv("LLM_TIMEOUT_COOLDOWN_SECONDS", "30"))
+# Longest total wait for the LLM in one user message, over all steps and models. Then the rules planner answers.
+LLM_TURN_SECONDS = float(os.getenv("LLM_TURN_SECONDS", "20"))
 # "auto" uses the LLM when a key is set and the rules planner otherwise.
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))

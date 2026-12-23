@@ -1,6 +1,7 @@
 """Minimal streaming client for any OpenAI-compatible chat completions API (Groq, Gemini, OpenRouter...)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass, field
@@ -26,11 +27,16 @@ class LlmError(RuntimeError):
     pass
 
 
+class LlmTimeout(LlmError):
+    """The model was too slow, which says less about its next reply than an error does: shorter pause."""
+
+
 # Model fallback plus a circuit breaker per model. Models are tried in order (LLM_MODEL, then
-# LLM_FALLBACK_MODELS). A model that fails (overloaded, rate-limited, timed out, unknown) is skipped for
-# LLM_COOLDOWN_SECONDS, so one bad model costs one slow call, not one per message. When every model is
+# LLM_FALLBACK_MODELS). A model that fails (overloaded, rate-limited, unknown) is skipped for
+# LLM_COOLDOWN_SECONDS, or for LLM_TIMEOUT_COOLDOWN_SECONDS if it only timed out, so one bad model costs one slow call, not one per message. When every model is
 # paused or failing, LlmError reaches Genie, which answers with the rules planner.
 _paused_until: dict[str, float] = {}
+MIN_ATTEMPT_SECONDS = 1.0  # with less time left than this, don't start another model
 
 
 def models() -> list[str]:
@@ -50,8 +56,11 @@ def llm_paused_for() -> float:
     return min(_model_paused_for(m) for m in models())
 
 
-def _trip(model: str) -> None:
-    _paused_until[model] = time.monotonic() + config.LLM_COOLDOWN_SECONDS
+def _trip(model: str, exc: LlmError) -> None:
+    pause = config.LLM_COOLDOWN_SECONDS
+    if isinstance(exc, LlmTimeout):
+        pause = min(pause, config.LLM_TIMEOUT_COOLDOWN_SECONDS)
+    _paused_until[model] = time.monotonic() + pause
 
 
 def reset_breaker() -> None:
@@ -75,9 +84,12 @@ def cost_usd(input_tokens: int, output_tokens: int, model: str = "") -> float:
     return input_tokens / 1e6 * price_in + output_tokens / 1e6 * price_out
 
 
-async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: Optional[str] = None) -> LlmReply:
+async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: Optional[str] = None,
+                      seconds: Optional[float] = None) -> LlmReply:
     """Stream one completion from the first model that answers. Calls `await on_text(delta)` for content
-    tokens; returns the full reply. Falls through to the next model only if nothing was streamed yet."""
+    tokens; returns the full reply. Falls through to the next model only if nothing was streamed yet.
+    `seconds` limits the whole call, all models together."""
+    deadline = None if seconds is None else time.monotonic() + seconds
     available = [m for m in models() if not _model_paused_for(m)]
     if prefer in available:
         available.remove(prefer)
@@ -86,6 +98,10 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
         raise LlmError(f"LLM paused for {llm_paused_for():.0f}s after recent failures of every model")
     errors = []
     for model in available:
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left < MIN_ATTEMPT_SECONDS:
+            errors.append("time limit for this message reached")
+            break
         streamed = {"any": False}
 
         async def relay(delta: str, _s=streamed) -> None:
@@ -93,11 +109,15 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
             await on_text(delta)
 
         try:
-            reply = await _stream_once(model, messages, tools, relay)
+            try:
+                async with asyncio.timeout(left):
+                    reply = await _stream_once(model, messages, tools, relay)
+            except TimeoutError as exc:
+                raise LlmTimeout(f"no full reply within the {left:.0f}s left for this message") from exc
             reply.skipped = errors
             return reply
         except LlmError as exc:
-            _trip(model)
+            _trip(model, exc)
             errors.append(f"{model}: {exc}")
             if streamed["any"]:
                 break  # text already reached the user; a second model would repeat it
@@ -153,7 +173,9 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
                                 if tc.get("extra_content"):  # Gemini thought signature; must be sent back as is
                                     slot["extra_content"] = tc["extra_content"]
                 break
-    except httpx.HTTPError as exc:  # timeouts and dropped connections count as "LLM unavailable" too
+    except httpx.ReadTimeout as exc:  # connected, then silent; an unreachable provider is an ordinary failure
+        raise LlmTimeout(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+    except httpx.HTTPError as exc:  # refused and dropped connections count as "LLM unavailable" too
         raise LlmError(f"{type(exc).__name__}: {str(exc)[:200]}") from exc
     except ValueError as exc:  # malformed stream chunk
         raise LlmError(f"malformed data: {str(exc)[:200]}") from exc

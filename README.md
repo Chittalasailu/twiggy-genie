@@ -47,7 +47,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 78 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
+pytest -q                          # 82 tests: commerce rules, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-client and injection tests were added)
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -221,7 +221,9 @@ local SQLite file.
 
 The live service runs the LLM planner on free-tier Gemini through its OpenAI-compatible endpoint. Models are
 tried in order (`gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`); a model that fails is
-paused for 2 minutes and the next one answers; if all are paused, the rules planner answers the turn.
+paused (2 minutes after an error, 30 seconds after a timeout) and the next one answers. One user message waits at
+most 20 seconds for the LLM in total (`LLM_TURN_SECONDS`); after that, or if all models are paused, the rules planner
+answers. If the LLM had already changed the cart by then, Genie previews that cart instead of planning again.
 
 | Set (live, LLM mode) | Run (UTC) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -253,7 +255,8 @@ How to read it:
 - **23 Dec held-out run:** it ran by itself to see whether a low quota was the reason. It wasn't: there were no quota
   errors. Two models timed out on the first task and the third on the second task. Each failure pauses a model
   for 2 minutes, so the next four planner turns went straight to the rules. The slowest turn took 58 s, because it
-  waited for two timeouts before the third model answered.
+  waited for two timeouts before the third model answered. The 20-second limit and the shorter pause after a
+  timeout were added because of this run.
 - **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 ranges from 4 s to 33 s between runs.
 - **Cost:** the free tier costs $0. The cost column prices the same tokens at each model's paid list price
   (`LLM_MODEL_PRICES`), using the model that actually answered.
@@ -406,7 +409,7 @@ data/              the provided dataset
 - The LLM runs on Gemini's free tier, which has per-minute and daily quotas and is sometimes slow (p95 4-33 s per turn across runs).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
-  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`). Checked live on 2026-12-22: both accept
+  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`), within the 20 s total per message (`LLM_TURN_SECONDS`). Checked live on 2026-12-22: both accept
   these settings, and helium answered with "minimal", but at the time both were also returning 503 "high
   demand", so the fallback chain often ends in the rules planner. Each turn's `llm_errors` shows every model's
   error. Safety does not depend on which planner runs.

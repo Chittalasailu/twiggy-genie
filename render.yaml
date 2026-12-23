@@ -15,7 +15,8 @@ services:
       - key: LLM_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       # Free-tier Gemini models with tool calling, tried in order: an overloaded or rate-limited model is
-      # skipped for LLM_COOLDOWN_SECONDS and the next one answers.
+      # skipped for LLM_COOLDOWN_SECONDS (less after a timeout) and the next one answers. One user message
+      # waits at most LLM_TURN_SECONDS (20) for all of them together, which also caps the 30 s limits below.
       - key: LLM_MODEL
         value: gemini-3.5-flash-lite
       - key: LLM_FALLBACK_MODELS

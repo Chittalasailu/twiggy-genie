@@ -276,7 +276,9 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
             turn.llm_errors.append(str(exc)[:300])
             await emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:500]}); answered with the rules planner."})
             if not turn.outcome:
-                await plan_rules(turn)
+                # If the LLM had already changed the cart, planning again could add the dish twice: preview it instead.
+                if not (turn.cart_changed and turn.cart_now()["items"]):
+                    await plan_rules(turn)
                 await finish_cart(turn)
         tool_calls = len(tools.calls)
         blocked = len(turn.blocked)
@@ -998,9 +1000,12 @@ async def plan_llm(turn: Turn) -> None:
         await turn.emit({"type": "text", "delta": delta})
 
     model = None
+    left = config.LLM_TURN_SECONDS  # time spent waiting for the LLM; tool calls don't count
     for _ in range(config.MAX_AGENT_STEPS):
         # Stay on the model that started this turn: Gemini's thought signatures belong to the model that made them.
-        reply = await stream_chat(messages, tools, on_text, prefer=model)
+        started = time.monotonic()
+        reply = await stream_chat(messages, tools, on_text, prefer=model, seconds=left)
+        left -= time.monotonic() - started
         model = reply.model or model
         turn.llm_errors += [e[:200] for e in reply.skipped]
         turn.input_tokens += reply.input_tokens

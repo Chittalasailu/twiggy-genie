@@ -154,3 +154,49 @@ def test_reasoning_effort_and_timeout_are_set_per_model(monkeypatch):
     assert sent[0]["reasoning_effort"] == "minimal" and "reasoning_effort" not in sent[1]
     assert timeouts == [30.0, 2.0]  # the fixture sets the default to 2 s
     assert config._per_model("a=low, b = minimal") == {"a": "low", "b": "minimal"}
+
+
+def _slow_provider(monkeypatch, delay):
+    called = []
+
+    async def slow_once(model, messages, tools, on_text):
+        called.append(model)
+        await asyncio.sleep(delay)
+        return llm.LlmReply(content="late", model=model)
+
+    monkeypatch.setattr(llm, "_stream_once", slow_once)
+    return called
+
+
+def test_time_limit_covers_all_models_together(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODEL", "a")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", ["b", "c"])
+    called = _slow_provider(monkeypatch, 5.0)
+    started = time.perf_counter()
+    with pytest.raises(llm.LlmError, match="time limit for this message"):
+        asyncio.run(llm.stream_chat([{"role": "user", "content": "hi"}], [], _noop, seconds=1.2))
+    assert time.perf_counter() - started < 2.5
+    assert called == ["a"]  # the first model used up the time, so the others were not tried or paused
+    assert llm._model_paused_for("a") > 0 and llm._model_paused_for("b") == 0
+
+
+def test_a_timeout_pauses_a_model_for_less_time_than_an_error(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "LLM_COOLDOWN_SECONDS", 120.0)
+    monkeypatch.setattr(config, "LLM_TIMEOUT_COOLDOWN_SECONDS", 30.0)
+    monkeypatch.setattr(config, "LLM_MODEL", "slow")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", ["overloaded"])
+
+    def handler(request):
+        if b'"slow"' in request.content:
+            raise httpx.ReadTimeout("", request=request)
+        return httpx.Response(503, json={"error": {"status": "UNAVAILABLE", "message": "high demand"}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    with pytest.raises(llm.LlmError, match="ReadTimeout.*503"):
+        _call()
+    assert 25 < llm._model_paused_for("slow") <= 30
+    assert 110 < llm._model_paused_for("overloaded") <= 120
