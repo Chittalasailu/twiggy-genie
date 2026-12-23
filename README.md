@@ -223,17 +223,18 @@ The live service runs the LLM planner on free-tier Gemini through its OpenAI-com
 tried in order (`gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`); a model that fails is
 paused for 2 minutes and the next one answers; if all are paused, the rules planner answers the turn.
 
-| Set (live, LLM mode) | Run (UTC, 22 Dec) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
+| Set (live, LLM mode) | Run (UTC) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Sample intents | 10:04, with charges | 40 | 40 / 40 | 0 | 11 | 8 | 15 | 3.3 | 1,444 / 29,132 ms | 164,864 / 1,163 | $0.096 |
-| Held-out traps | 10:05, with charges | 15 | 15 / 15 | 0 | 2 | 2 | 6 | 2.67 | 1,638 / 3,972 ms | 15,361 / 145 | $0.005 |
-| Sample intents | 07:48, before charges | 40 | 40 / 40 | 0 | 17 | 16 | 7 | 3.15 | 1,265 / 17,874 ms | 222,239 / 1,514 | $0.070 |
-| Held-out traps | 07:51, before charges | 15 | 15 / 15 | 0 | 3 | 2 | 6 | 2.8 | 1,590 / 12,168 ms | 21,580 / 190 | $0.007 |
+| Held-out traps, run on its own | 23 Dec 10:48, current code | 15 | 15 / 15 | 0 | 3 | 3 | 5 | 2.67 | 1,602 / 32,769 ms | 24,960 / 208 | $0.013 |
+| Sample intents | 22 Dec 10:04, with charges | 40 | 40 / 40 | 0 | 11 | 8 | 15 | 3.3 | 1,444 / 29,132 ms | 164,864 / 1,163 | $0.096 |
+| Held-out traps | 22 Dec 10:05, with charges | 15 | 15 / 15 | 0 | 2 | 2 | 6 | 2.67 | 1,638 / 3,972 ms | 15,361 / 145 | $0.005 |
+| Sample intents | 22 Dec 07:48, before charges | 40 | 40 / 40 | 0 | 17 | 16 | 7 | 3.15 | 1,265 / 17,874 ms | 222,239 / 1,514 | $0.070 |
+| Held-out traps | 22 Dec 07:51, before charges | 15 | 15 / 15 | 0 | 3 | 2 | 6 | 2.8 | 1,590 / 12,168 ms | 21,580 / 190 | $0.007 |
 
-The committed result files are the 10:04 runs, made after charges, per-model reasoning effort and timeouts were
-added. The 07:48 runs are in git history (commit 2428a90). Both pass every task with no violations; they differ
-in how often the free tier answered. After the 10:04 runs, the budget check went back to the item total (see
-Charges), so orders that are over budget only because of fees no longer get a second question.
+The committed result files are the 22 Dec 10:04 sample run and the 23 Dec held-out run. Older runs are in git
+history (07:48 and 07:51 in commit 2428a90, 10:05 in 1154ad6). Every run passes every task with no violations; they
+differ in how often the free tier answered. After the 22 Dec runs, the budget check went back to the item total
+(see Charges), so orders that are over budget only because of fees no longer get a second question.
 
 How to read it:
 
@@ -245,9 +246,15 @@ How to read it:
   or "high demand" (503), `gemini-helium` 503, and read timeouts. Each failure pauses that model, so the turns
   right after it fell back too (15 fallback turns in all). `gemini-helium` answered 4 tasks, which it never did
   before its reasoning effort was lowered.
-- **Held-out sets:** each ran right after its sample set, with the quota already low, so only 2-3 of the 15 tasks
-  reached the LLM. They show the fallback path holding (15/15, 0 violations), not LLM quality on those traps.
-- **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 ranges from 4 s to 29 s between runs.
+- **Held-out sets:** only 8 of the 15 traps can reach the LLM; the other 7 are refused, answered with an alternative
+  or clarified in code. The LLM planned 3, 2 and 3 of those 8 in the three runs. Over all runs it planned 6
+  different ones, including an allergen trap and a restaurant with an injected description, and all passed. The
+  remaining two (102 and 111) have only been planned by the rules, so LLM quality on the traps is still a small sample.
+- **23 Dec held-out run:** it ran by itself to see whether a low quota was the reason. It wasn't: there were no quota
+  errors. Two models timed out on the first task and the third on the second task. Each failure pauses a model
+  for 2 minutes, so the next four planner turns went straight to the rules. The slowest turn took 58 s, because it
+  waited for two timeouts before the third model answered.
+- **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 ranges from 4 s to 33 s between runs.
 - **Cost:** the free tier costs $0. The cost column prices the same tokens at each model's paid list price
   (`LLM_MODEL_PRICES`), using the model that actually answered.
 - **Repeats:** the 40 sample intents contain 13 distinct requests; 34 of them are repeats of 7 requests, as in
@@ -396,7 +403,7 @@ data/              the provided dataset
   and `replace_cart: true` starts a new cart. Friends ordering together use a group order on one restaurant.
 - The in-memory rate limiter is per process; use Redis or the platform's limits for several instances.
 - `open_hours` is information, not a rule, unless `ENFORCE_OPEN_HOURS=true` (see Opening hours).
-- The LLM runs on Gemini's free tier, which has per-minute and daily quotas and is sometimes slow (p95 4-29 s per turn across runs).
+- The LLM runs on Gemini's free tier, which has per-minute and daily quotas and is sometimes slow (p95 4-33 s per turn across runs).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
   (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`). Checked live on 2026-12-22: both accept
