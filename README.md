@@ -227,14 +227,15 @@ answers. If the LLM had already changed the cart by then, Genie previews that ca
 
 | Set (live, LLM mode) | Run (UTC) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Held-out traps, run on its own | 23 Dec 10:48, current code | 15 | 15 / 15 | 0 | 3 | 3 | 5 | 2.67 | 1,602 / 32,769 ms | 24,960 / 208 | $0.013 |
+| Held-out traps, run on its own | 23 Dec 10:58, with the 20 s limit | 15 | 15 / 15 | 0 | 6 | 4 | 4 | 2.93 | 1,803 / 22,248 ms | 47,302 / 402 | $0.018 |
+| Held-out traps, run on its own | 23 Dec 10:48, before the 20 s limit | 15 | 15 / 15 | 0 | 3 | 3 | 5 | 2.67 | 1,602 / 32,769 ms | 24,960 / 208 | $0.013 |
 | Sample intents | 22 Dec 10:04, with charges | 40 | 40 / 40 | 0 | 11 | 8 | 15 | 3.3 | 1,444 / 29,132 ms | 164,864 / 1,163 | $0.096 |
 | Held-out traps | 22 Dec 10:05, with charges | 15 | 15 / 15 | 0 | 2 | 2 | 6 | 2.67 | 1,638 / 3,972 ms | 15,361 / 145 | $0.005 |
 | Sample intents | 22 Dec 07:48, before charges | 40 | 40 / 40 | 0 | 17 | 16 | 7 | 3.15 | 1,265 / 17,874 ms | 222,239 / 1,514 | $0.070 |
 | Held-out traps | 22 Dec 07:51, before charges | 15 | 15 / 15 | 0 | 3 | 2 | 6 | 2.8 | 1,590 / 12,168 ms | 21,580 / 190 | $0.007 |
 
-The committed result files are the 22 Dec 10:04 sample run and the 23 Dec held-out run. Older runs are in git
-history (07:48 and 07:51 in commit 2428a90, 10:05 in 1154ad6). Every run passes every task with no violations; they
+The committed result files are the 22 Dec 10:04 sample run and the 23 Dec 10:58 held-out run. Older runs are in git
+history (07:48 and 07:51 in commit 2428a90, 10:05 in 1154ad6, 23 Dec 10:48 in e5aa0a4). Every run passes every task with no violations; they
 differ in how often the free tier answered. After the 22 Dec runs, the budget check went back to the item total
 (see Charges), so orders that are over budget only because of fees no longer get a second question.
 
@@ -249,14 +250,17 @@ How to read it:
   right after it fell back too (15 fallback turns in all). `gemini-helium` answered 4 tasks, which it never did
   before its reasoning effort was lowered.
 - **Held-out sets:** only 8 of the 15 traps can reach the LLM; the other 7 are refused, answered with an alternative
-  or clarified in code. The LLM planned 3, 2 and 3 of those 8 in the three runs. Over all runs it planned 6
-  different ones, including an allergen trap and a restaurant with an injected description, and all passed. The
-  remaining two (102 and 111) have only been planned by the rules, so LLM quality on the traps is still a small sample.
-- **23 Dec held-out run:** it ran by itself to see whether a low quota was the reason. It wasn't: there were no quota
+  or clarified in code. The LLM planned 3, 2, 3 and 6 of those 8 in the four runs. Over all runs it planned 7
+  different ones, including an allergen trap and a restaurant with an injected description, and all passed. Task 102
+  has only been planned by the rules, and each task has few LLM runs, so this is still a small sample.
+- **23 Dec 10:48 held-out run:** it ran by itself to see whether a low quota was the reason. It wasn't: there were no quota
   errors. Two models timed out on the first task and the third on the second task. Each failure pauses a model
   for 2 minutes, so the next four planner turns went straight to the rules. The slowest turn took 58 s, because it
   waited for two timeouts before the third model answered. The 20-second limit and the shorter pause after a
   timeout were added because of this run.
+- **23 Dec 10:58, after that change:** the slowest turn was 23 s instead of 58 s, and the LLM planned 6 tasks instead
+  of 3. The shorter pause has a cost: slow models are retried sooner, so four turns waited out the full limit
+  (22-23 s) before the rules answered. The mean time per turn stayed the same (5.3 s).
 - **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 ranges from 4 s to 33 s between runs.
 - **Cost:** the free tier costs $0. The cost column prices the same tokens at each model's paid list price
   (`LLM_MODEL_PRICES`), using the model that actually answered.
