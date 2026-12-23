@@ -222,7 +222,7 @@ local SQLite file.
 The live service runs the LLM planner on free-tier Gemini through its OpenAI-compatible endpoint. Models are
 tried in order (`gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`); a model that fails is
 paused (2 minutes after an error, 30 seconds after a timeout) and the next one answers. One user message waits at
-most 20 seconds for the LLM in total (`LLM_TURN_SECONDS`); after that, or if all models are paused, the rules planner
+most 12 seconds for the LLM in total (`LLM_TURN_SECONDS`); after that, or if all models are paused, the rules planner
 answers. If the LLM had already changed the cart by then, Genie previews that cart instead of planning again.
 
 | Set (live, LLM mode) | Run (UTC) | Tasks | Success | Constraint violations | Tasks planned by the LLM | of those, no fallback | Fallback turns | Avg tool calls / task | Latency per turn p50 / p95 | Tokens in / out | Cost at paid list price |
@@ -261,6 +261,9 @@ How to read it:
 - **23 Dec 10:58, after that change:** the slowest turn was 23 s instead of 58 s, and the LLM planned 6 tasks instead
   of 3. The shorter pause has a cost: slow models are retried sooner, so four turns waited out the full limit
   (22-23 s) before the rules answered. The mean time per turn stayed the same (5.3 s).
+  The limit is now 12 s: in that run, tasks the LLM planned without a fallback took 3.5-5 s, and all four turns that
+  ran longer than 12 s ended with the rules planner anyway. The trade-off: if the first model goes silent, no time is
+  left for the others, so the backup models help when a model returns an error (429, 503), not when it hangs.
 - **Latency:** the free tier is uneven. Most turns take 1-2 s, but p95 ranges from 4 s to 33 s between runs.
 - **Cost:** the free tier costs $0. The cost column prices the same tokens at each model's paid list price
   (`LLM_MODEL_PRICES`), using the model that actually answered.
@@ -413,7 +416,7 @@ data/              the provided dataset
 - The LLM runs on Gemini's free tier, which has per-minute and daily quotas and is sometimes slow (p95 4-33 s per turn across runs).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
-  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`), within the 20 s total per message (`LLM_TURN_SECONDS`). Checked live on 2026-12-22: both accept
+  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`), within the 12 s total per message (`LLM_TURN_SECONDS`). Checked live on 2026-12-22: both accept
   these settings, and helium answered with "minimal", but at the time both were also returning 503 "high
   demand", so the fallback chain often ends in the rules planner. Each turn's `llm_errors` shows every model's
   error. Safety does not depend on which planner runs.

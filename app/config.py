@@ -109,7 +109,7 @@ LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip a
 # Shorter pause after a timeout: one slow reply should not switch the LLM off for the next few messages.
 LLM_TIMEOUT_COOLDOWN_SECONDS = float(os.getenv("LLM_TIMEOUT_COOLDOWN_SECONDS", "30"))
 # Longest total wait for the LLM in one user message, over all steps and models. Then the rules planner answers.
-LLM_TURN_SECONDS = float(os.getenv("LLM_TURN_SECONDS", "20"))
+LLM_TURN_SECONDS = float(os.getenv("LLM_TURN_SECONDS", "12"))
 # "auto" uses the LLM when a key is set and the rules planner otherwise.
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))
