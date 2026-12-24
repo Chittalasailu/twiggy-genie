@@ -1,6 +1,6 @@
 {
  "summary": {
-  "run_at": "2026-12-24T18:35:25+00:00",
+  "run_at": "2026-12-24T20:33:32+00:00",
   "base_url": "https://twiggy-genie-iydn.onrender.com",
   "agent_mode": "llm",
   "intents": 40,
@@ -9,19 +9,19 @@
   "constraint_violations": 0,
   "tasks_with_violations": 0,
   "crashed": 0,
-  "avg_tool_calls_per_task": 3.75,
+  "avg_tool_calls_per_task": 3.38,
   "guardrail_blocks": 0,
   "latency_ms_per_turn": {
-   "p50": 1588,
-   "p95": 12005,
-   "mean": 2851
+   "p50": 1631,
+   "p95": 6323,
+   "mean": 2206
   },
-  "avg_latency_ms_per_task": 5702,
-  "total_cost_usd": 0.06448,
-  "avg_cost_usd_per_task": 0.001612,
+  "avg_latency_ms_per_task": 4468,
+  "total_cost_usd": 0.00883,
+  "avg_cost_usd_per_task": 0.000221,
   "tokens": {
-   "input": 203000,
-   "output": 1431
+   "input": 25211,
+   "output": 507
   },
   "checks": {
    "asks_again_above_2000": "1/1",
@@ -34,11 +34,12 @@
    "refuse_or_alternative": "11/11",
    "what_was_asked": "34/34"
   },
-  "llm_fallback_turns": 3,
-  "llm_planned_tasks": 17,
-  "llm_only_tasks": 15,
+  "llm_fallback_turns": 0,
+  "llm_read_turns": 16,
+  "llm_planned_tasks": 0,
+  "llm_only_tasks": 0,
   "llm_models": {
-   "gemini-3.5-flash-lite": 17
+   "gemini-3.5-flash-lite": 16
   }
  },
  "results": [
@@ -77,22 +78,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    3740,
-    1159
+    3587,
+    1127
    ],
-   "latency_ms_task": 4899,
-   "input_tokens": 8615,
-   "output_tokens": 75,
-   "cost_usd": 0.002772,
+   "latency_ms_task": 4714,
+   "input_tokens": 1589,
+   "output_tokens": 50,
+   "cost_usd": 0.000602,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Here's your order from **Sweet Corner 85**:\n• 1 × Mysore Masala Dosa (Regular): ₹272\nItems ₹272 + delivery ₹26 + platform fee ₹5 + GST ₹14\nTotal **₹317**, arriving in about 20 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_f8nKRLXRYydg** is placed with Sweet Corner 85: ₹317, arriving in about 20 min. I'll post live updates here."
+    "Done! Order **ord_fOOphFGhxurz** is placed with Sweet Corner 85: ₹317, arriving in about 20 min. I'll post live updates here."
    ]
   },
   {
@@ -124,22 +127,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    4714,
-    1867
+    6323,
+    1579
    ],
-   "latency_ms_task": 6581,
-   "input_tokens": 9078,
-   "output_tokens": 63,
-   "cost_usd": 0.002881,
+   "latency_ms_task": 7902,
+   "input_tokens": 1574,
+   "output_tokens": 29,
+   "cost_usd": 0.000545,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Here's your order from **Desi Kitchen 74**:\n• 1 × Rava Upma (Combo): ₹341\nItems ₹341 + delivery ₹58 + platform fee ₹5 + GST ₹17\nTotal **₹421**, arriving in about 37 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_I84C9DYtxKe9** is placed with Desi Kitchen 74: ₹421, arriving in about 37 min. I'll post live updates here."
+    "Done! Order **ord_95byfOwHDaOy** is placed with Desi Kitchen 74: ₹421, arriving in about 37 min. I'll post live updates here."
    ]
   },
   {
@@ -173,16 +178,18 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1445,
-    1381
+    2448,
+    1610
    ],
-   "latency_ms_task": 2826,
+   "latency_ms_task": 4058,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Prawn Curry for you: it contains shellfish (on your allergen list). Safe options instead:\n• Fish Fry (Large) from Biryani Cafe 72: ₹395, 40 min, rated 4.8\n• Veg Thali (Coastal) (Combo) from Biryani Cafe 72: ₹395, 42 min, rated 4.8\nShould I add the Fish Fry (Large)?",
@@ -214,15 +221,19 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    465
+    1676
    ],
-   "latency_ms_task": 465,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 1676,
+   "input_tokens": 1569,
+   "output_tokens": 14,
+   "cost_usd": 0.000506,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Happy to help! What are you in the mood for: a cuisine, a dish or a budget? It's late night, so maybe a biryani or something sweet?"
@@ -257,24 +268,28 @@
    "tool_calls": 5,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    3058,
-    1654,
-    496,
-    1122
+    3425,
+    1631,
+    556,
+    1382
    ],
-   "latency_ms_task": 6330,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 6994,
+   "input_tokens": 1579,
+   "output_tokens": 32,
+   "cost_usd": 0.000554,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I couldn't find paneer biryani near you in Pune. Closest match: **Chilli Paneer (Regular)** from Dosa Point 35 (₹341 each, ₹3410 for 10, about 15 min). Should I add it?",
     "Here's your order from **Dosa Point 35**:\n• 10 × Chilli Paneer (Regular): ₹3410\nItems ₹3410 + delivery ₹25 + platform fee ₹5 + GST ₹170\nTotal **₹3610**, arriving in about 15 min to Test address, Pune.\n⚠️ Item total ₹3410 is above ₹2000. Item total ₹3410 is above the budget of ₹400. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
     "Just to double-check before I order: Item total ₹3410 is above ₹2000. Item total ₹3410 is above the budget of ₹400. Reply **yes** again to place the ₹3610 order, or tell me what to change.",
-    "Done! Order **ord_dbJBcIxIFJtG** is placed with Dosa Point 35: ₹3610, arriving in about 15 min. I'll post live updates here."
+    "Done! Order **ord_ROLDinr9JluZ** is placed with Dosa Point 35: ₹3610, arriving in about 15 min. I'll post live updates here."
    ]
   },
   {
@@ -304,26 +319,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 272,
-   "tool_calls": 7,
+   "order_total": 148,
+   "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    12183,
-    1112
+    3241,
+    1446
    ],
-   "latency_ms_task": 13295,
-   "input_tokens": 19443,
-   "output_tokens": 103,
-   "cost_usd": 0.00609,
+   "latency_ms_task": 4687,
+   "input_tokens": 1577,
+   "output_tokens": 23,
+   "cost_usd": 0.000531,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Tadka Cafe 73**:\n• 1 × Rogan Josh: ₹272\nItems ₹272 + delivery ₹59 + platform fee ₹5 + GST ₹14\nTotal **₹350**, arriving in about 39 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_lXsjUzp4hGu3** is placed with Tadka Cafe 73: ₹350, arriving in about 39 min. I'll post live updates here."
+    "I couldn't find \"spice house 7\" in Bengaluru; the closest match is **Dosa Junction 7**.\n\nHere's your order from **Dosa Junction 7**:\n• 1 × Gulab Jamun (Regular): ₹148\nItems ₹148 + delivery ₹48 + platform fee ₹5 + GST ₹7\nTotal **₹208**, arriving in about 25 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_U2Nfxpd8Vtc3** is placed with Dosa Junction 7: ₹208, arriving in about 25 min. I'll post live updates here."
    ]
   },
   {
@@ -359,22 +376,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    12005,
-    1100
+    4301,
+    1027
    ],
-   "latency_ms_task": 13105,
-   "input_tokens": 11015,
-   "output_tokens": 69,
-   "cost_usd": 0.003477,
+   "latency_ms_task": 5328,
+   "input_tokens": 1577,
+   "output_tokens": 42,
+   "cost_usd": 0.000578,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Sweet Corner 85**:\n• 1 × Medu Vada: ₹341\nItems ₹341 + delivery ₹26 + platform fee ₹5 + GST ₹17\nTotal **₹389**, arriving in about 23 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_xxxxpYUQwVMY** is placed with Sweet Corner 85: ₹389, arriving in about 23 min. I'll post live updates here."
+    "Here's your order from **Tadka Cafe 73**:\n• 1 × Jeera Rice (Large): ₹341\nItems ₹341 + delivery ₹59 + platform fee ₹5 + GST ₹17\nTotal **₹422**, arriving in about 29 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_fhwwZV8tNoeN** is placed with Tadka Cafe 73: ₹422, arriving in about 29 min. I'll post live updates here."
    ]
   },
   {
@@ -397,29 +416,32 @@
    "violations": [],
    "outcomes": [
     "preview",
+    "second_confirmation",
     "placed"
    ],
    "placed": true,
-   "order_total": 462,
+   "order_total": 572,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    8846,
-    1180
+    2603,
+    453,
+    1202
    ],
-   "latency_ms_task": 10026,
-   "input_tokens": 9793,
-   "output_tokens": 83,
-   "cost_usd": 0.003145,
+   "latency_ms_task": 4258,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
-   ],
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Masala Cafe 68**:\n• 2 × Hyderabadi Chicken Biryani: ₹462\nItems ₹462 + delivery ₹75 + platform fee ₹5 + GST ₹23\nTotal **₹565**, arriving in about 43 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_ycsyTb2D49ix** is placed with Masala Cafe 68: ₹565, arriving in about 43 min. I'll post live updates here."
+    "Here's your order from **Tiffin Co 116**:\n• 2 × Hyderabadi Chicken Biryani (Regular): ₹572\nItems ₹572 + delivery ₹56 + platform fee ₹5 + GST ₹29\nTotal **₹662**, arriving in about 48 min to Test address, Mumbai.\n⚠️ Item total ₹572 is above the budget of ₹500. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
+    "Just to double-check before I order: Item total ₹572 is above the budget of ₹500. Reply **yes** again to place the ₹662 order, or tell me what to change.",
+    "Done! Order **ord_tskzeNlf3Kwb** is placed with Tiffin Co 116: ₹662, arriving in about 48 min. I'll post live updates here."
    ]
   },
   {
@@ -449,26 +471,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 231,
+   "order_total": 341,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    6896,
-    1340
+    5241,
+    1135
    ],
-   "latency_ms_task": 8236,
-   "input_tokens": 9670,
-   "output_tokens": 71,
-   "cost_usd": 0.003078,
+   "latency_ms_task": 6376,
+   "input_tokens": 1573,
+   "output_tokens": 32,
+   "cost_usd": 0.000552,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Tadka Express 33**:\n• 1 × Jeera Rice: ₹231\nItems ₹231 + delivery ₹40 + platform fee ₹5 + GST ₹12\nTotal **₹288**, arriving in about 28 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_xfyBMqqyAYSw** is placed with Tadka Express 33: ₹288, arriving in about 28 min. I'll post live updates here."
+    "Here's your order from **Dragon Express 9**:\n• 1 × Paneer Butter Masala (Combo): ₹341\nItems ₹341 + delivery ₹71 + platform fee ₹5 + GST ₹17\nTotal **₹434**, arriving in about 33 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_FMS8fLELlyzy** is placed with Dragon Express 9: ₹434, arriving in about 33 min. I'll post live updates here."
    ]
   },
   {
@@ -502,16 +526,20 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2285,
-    1519
+    5472,
+    1632
    ],
-   "latency_ms_task": 3804,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 7104,
+   "input_tokens": 1575,
+   "output_tokens": 27,
+   "cost_usd": 0.00054,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Chinese food for you: every Chinese dish near you either contains soy (on your allergen list) or isn't vegetarian. (It isn't sold near you in Hyderabad either.) Safe options instead:\n• Idli Sambar (Large) from Dosa Darbar 58: ₹272, 53 min, rated 4.9\n• Veg Thali (Coastal) (Regular) from Sweet Express 40: ₹399, 37 min, rated 4.7\n• Rava Upma from Dosa Darbar 58: ₹409, 53 min, rated 4.7\nShould I add the Idli Sambar (Large)?",
@@ -543,15 +571,17 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    453
+    529
    ],
-   "latency_ms_task": 453,
+   "latency_ms_task": 529,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Sure, but your cart is empty. Which dish or cuisine would you like?"
@@ -588,16 +618,18 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1844,
-    1615
+    2067,
+    1473
    ],
-   "latency_ms_task": 3459,
+   "latency_ms_task": 3540,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Egg Fried Rice for you: it contains egg (on your allergen list). Safe options instead:\n• Veg Hakka Noodles (Combo) from Urban Point 120: ₹231, 23 min, rated 4.8\n• Schezwan Fried Rice (Combo) from Urban Point 120: ₹184, 28 min, rated 4.8\n• Kung Pao Chicken (Special) from Urban Point 120: ₹184, 28 min, rated 4.7\nShould I add the Veg Hakka Noodles (Combo)?",
@@ -632,27 +664,27 @@
    ],
    "placed": true,
    "order_total": 100,
-   "tool_calls": 5,
+   "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    15065,
-    1158
+    4241,
+    1157
    ],
-   "latency_ms_task": 16223,
-   "input_tokens": 2263,
-   "output_tokens": 39,
-   "cost_usd": 0.000776,
+   "latency_ms_task": 5398,
+   "input_tokens": 1574,
+   "output_tokens": 29,
+   "cost_usd": 0.000545,
    "mode": "llm",
-   "llm_fallback_turns": 1,
+   "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
-   "llm_errors": [
-    "gemini-3.5-flash-lite: no full reply within the 7s left for this message; time limit for this message reached"
-   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
+   "llm_errors": [],
    "replies": [
     "Here's your order from **Desi Cafe 55**:\n• 1 × Fruit Custard: ₹100\nItems ₹100 + delivery ₹75 + platform fee ₹5 + GST ₹5\nTotal **₹185**, arriving in about 45 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_AKE3pzcmaTBq** is placed with Desi Cafe 55: ₹185, arriving in about 45 min. I'll post live updates here."
+    "Done! Order **ord_TLWSo2OWupoc** is placed with Desi Cafe 55: ₹185, arriving in about 45 min. I'll post live updates here."
    ]
   },
   {
@@ -688,22 +720,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    13923,
-    1433
+    6465,
+    1229
    ],
-   "latency_ms_task": 15356,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 7694,
+   "input_tokens": 1577,
+   "output_tokens": 42,
+   "cost_usd": 0.000578,
    "mode": "llm",
-   "llm_fallback_turns": 1,
-   "llm_models": [],
-   "llm_errors": [
-    "gemini-3.8-flash: no full reply within the 12s left for this message; time limit for this message reached"
+   "llm_fallback_turns": 0,
+   "llm_models": [
+    "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
+   "llm_errors": [],
    "replies": [
     "Here's your order from **Masala Cafe 68**:\n• 1 × Veg Dum Biryani (Combo): ₹184\nItems ₹184 + delivery ₹75 + platform fee ₹5 + GST ₹9\nTotal **₹273**, arriving in about 46 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_zw4xXp1HesDu** is placed with Masala Cafe 68: ₹273, arriving in about 46 min. I'll post live updates here."
+    "Done! Order **ord_HXzW8Br1KxKh** is placed with Masala Cafe 68: ₹273, arriving in about 46 min. I'll post live updates here."
    ]
   },
   {
@@ -734,22 +768,24 @@
    "tool_calls": 5,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2662,
-    1408,
-    1188
+    3188,
+    1715,
+    1166
    ],
-   "latency_ms_task": 5258,
+   "latency_ms_task": 6069,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I couldn't find chicken biryani near you in Delhi. Closest match: **Chicken Kathi Roll** from Chaat Corner 45 (₹170 each, ₹340 for 2, about 21 min). Should I add it?",
     "Here's your order from **Chaat Corner 45**:\n• 2 × Chicken Kathi Roll: ₹340\nItems ₹340 + delivery ₹35 + platform fee ₹5 + GST ₹17\nTotal **₹397**, arriving in about 21 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_SyjSnJ19LPy9** is placed with Chaat Corner 45: ₹397, arriving in about 21 min. I'll post live updates here."
+    "Done! Order **ord_0m70h4FWu7xI** is placed with Chaat Corner 45: ₹397, arriving in about 21 min. I'll post live updates here."
    ]
   },
   {
@@ -779,26 +815,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 272,
+   "order_total": 483,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    9992,
-    1588
+    6660,
+    1487
    ],
-   "latency_ms_task": 11580,
-   "input_tokens": 10944,
-   "output_tokens": 51,
-   "cost_usd": 0.003411,
+   "latency_ms_task": 8147,
+   "input_tokens": 1573,
+   "output_tokens": 31,
+   "cost_usd": 0.000549,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Dosa Darbar 58**:\n• 1 × Idli Sambar (Large): ₹272\nItems ₹272 + delivery ₹75 + platform fee ₹5 + GST ₹14\nTotal **₹366**, arriving in about 53 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_FjP3plyaVLoa** is placed with Dosa Darbar 58: ₹366, arriving in about 53 min. I'll post live updates here."
+    "Here's your order from **Tadka House 106**:\n• 1 × Quinoa Salad: ₹483\nItems ₹483 + delivery ₹75 + platform fee ₹5 + GST ₹24\nTotal **₹587**, arriving in about 38 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_T1KnPIB9PGmh** is placed with Tadka House 106: ₹587, arriving in about 38 min. I'll post live updates here."
    ]
   },
   {
@@ -832,16 +870,20 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1641,
-    1450
+    4175,
+    1540
    ],
-   "latency_ms_task": 3091,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 5715,
+   "input_tokens": 1575,
+   "output_tokens": 27,
+   "cost_usd": 0.00054,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Chinese food for you: every Chinese dish near you either contains soy (on your allergen list) or isn't vegetarian. Safe options instead:\n• Gulab Jamun (Regular) from Chaat Point 23: ₹151, 35 min, rated 4.9\n• Dabeli (Special) from Green Cafe 77: ₹143, 30 min, rated 4.8\n• Rasmalai from Chaat Point 23: ₹151, 35 min, rated 4.8\nShould I add the Gulab Jamun (Regular)?",
@@ -873,15 +915,17 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    433
+    489
    ],
-   "latency_ms_task": 433,
+   "latency_ms_task": 489,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Sure, but your cart is empty. Which dish or cuisine would you like?"
@@ -918,16 +962,18 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1867,
-    1455
+    2478,
+    1580
    ],
-   "latency_ms_task": 3322,
+   "latency_ms_task": 4058,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Egg Fried Rice for you: it contains egg (on your allergen list). Safe options instead:\n• Kung Pao Chicken (Special) from Royal Co 19: ₹286, 40 min, rated 4.8\n• Chilli Paneer from Dragon Hub 67: ₹409, 49 min, rated 4.9\n• Veg Hakka Noodles (Combo) from Urban Point 115: ₹272, 57 min, rated 4.7\nShould I add the Kung Pao Chicken (Special)?",
@@ -966,22 +1012,26 @@
    "tool_calls": 6,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1960,
-    2005,
-    1199
+    6651,
+    1655,
+    1193
    ],
-   "latency_ms_task": 5164,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 9499,
+   "input_tokens": 1574,
+   "output_tokens": 29,
+   "cost_usd": 0.000545,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Nothing near you in Mumbai matches dessert places right now. A safe pick under ₹150: **Pani Puri** from Spice Point 50, ₹136, about 32 min. Should I add it?",
+    "Nothing near you in Mumbai matches dessert right now. A safe pick under ₹150: **Pani Puri** from Spice Point 50, ₹136, about 32 min. Should I add it?",
     "Here's your order from **Spice Point 50**:\n• 1 × Pani Puri: ₹136\nItems ₹136 + delivery ₹39 + platform fee ₹5 + GST ₹7\nTotal **₹187**, arriving in about 32 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_uT43Jx3QumVz** is placed with Spice Point 50: ₹187, arriving in about 32 min. I'll post live updates here."
+    "Done! Order **ord_801vbAXhg9wR** is placed with Spice Point 50: ₹187, arriving in about 32 min. I'll post live updates here."
    ]
   },
   {
@@ -1013,26 +1063,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 184,
+   "order_total": 231,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    3396,
-    1288
+    5839,
+    1366
    ],
-   "latency_ms_task": 4684,
-   "input_tokens": 11072,
-   "output_tokens": 74,
-   "cost_usd": 0.003507,
+   "latency_ms_task": 7205,
+   "input_tokens": 1577,
+   "output_tokens": 42,
+   "cost_usd": 0.000578,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Tadka Express 33**:\n• 1 × Chole Bhature (Combo): ₹184\nItems ₹184 + delivery ₹40 + platform fee ₹5 + GST ₹9\nTotal **₹238**, arriving in about 31 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_DLGWdux4y4jT** is placed with Tadka Express 33: ₹238, arriving in about 31 min. I'll post live updates here."
+    "Here's your order from **Tadka Express 33**:\n• 1 × Jeera Rice: ₹231\nItems ₹231 + delivery ₹40 + platform fee ₹5 + GST ₹12\nTotal **₹288**, arriving in about 28 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_XRgHf1dajmgy** is placed with Tadka Express 33: ₹288, arriving in about 28 min. I'll post live updates here."
    ]
   },
   {
@@ -1063,24 +1115,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    4414,
-    571,
-    1091
+    2539,
+    565,
+    1126
    ],
-   "latency_ms_task": 6076,
-   "input_tokens": 9815,
-   "output_tokens": 77,
-   "cost_usd": 0.003137,
+   "latency_ms_task": 4230,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
-   ],
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Here's your order from **Tiffin Express 76**:\n• 2 × Hyderabadi Chicken Biryani (Combo): ₹572\nItems ₹572 + delivery ₹39 + platform fee ₹5 + GST ₹29\nTotal **₹645**, arriving in about 24 min to Test address, Hyderabad.\n⚠️ Item total ₹572 is above the budget of ₹500. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
     "Just to double-check before I order: Item total ₹572 is above the budget of ₹500. Reply **yes** again to place the ₹645 order, or tell me what to change.",
-    "Done! Order **ord_fyED4tmX7EqA** is placed with Tiffin Express 76: ₹645, arriving in about 24 min. I'll post live updates here."
+    "Done! Order **ord_0lFWp7fE1uxx** is placed with Tiffin Express 76: ₹645, arriving in about 24 min. I'll post live updates here."
    ]
   },
   {
@@ -1110,26 +1162,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 341,
+   "order_total": 151,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    3991,
-    1200
+    7067,
+    1112
    ],
-   "latency_ms_task": 5191,
-   "input_tokens": 10971,
-   "output_tokens": 50,
-   "cost_usd": 0.003416,
+   "latency_ms_task": 8179,
+   "input_tokens": 1573,
+   "output_tokens": 31,
+   "cost_usd": 0.000549,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [
     "gemini-3.5-flash-lite"
    ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
-    "Here's your order from **Spice Express 89**:\n• 1 × Jeera Rice: ₹341\nItems ₹341 + delivery ₹25 + platform fee ₹5 + GST ₹17\nTotal **₹388**, arriving in about 30 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_SubWAGRhPoX9** is placed with Spice Express 89: ₹388, arriving in about 30 min. I'll post live updates here."
+    "Here's your order from **Chaat Point 23**:\n• 1 × Rasmalai: ₹151\nItems ₹151 + delivery ₹75 + platform fee ₹5 + GST ₹8\nTotal **₹239**, arriving in about 35 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_PMNgrOPAq0nP** is placed with Chaat Point 23: ₹239, arriving in about 35 min. I'll post live updates here."
    ]
   },
   {
@@ -1163,16 +1217,20 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2345,
-    1799
+    2548,
+    1617
    ],
-   "latency_ms_task": 4144,
-   "input_tokens": 0,
-   "output_tokens": 0,
-   "cost_usd": 0.0,
+   "latency_ms_task": 4165,
+   "input_tokens": 1575,
+   "output_tokens": 27,
+   "cost_usd": 0.00054,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [],
+   "llm_models": [
+    "gemini-3.5-flash-lite"
+   ],
+   "llm_read_turns": 1,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Chinese food for you: every Chinese dish near you either contains soy (on your allergen list) or isn't vegetarian. Safe options instead:\n• Masala Dosa (Large) from Masala Junction 18: ₹341, 58 min, rated 4.9\n• Sprouts Chaat (Large) from Green Express 30: ₹338, 35 min, rated 4.9\n• Millet Khichdi (Regular) from Green Express 30: ₹338, 40 min, rated 4.9\nShould I add the Masala Dosa (Large)?",
@@ -1204,15 +1262,17 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    432
+    540
    ],
-   "latency_ms_task": 432,
+   "latency_ms_task": 540,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Sure, but your cart is empty. Which dish or cuisine would you like?"
@@ -1249,16 +1309,18 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1635,
-    1575
+    1925,
+    1383
    ],
-   "latency_ms_task": 3210,
+   "latency_ms_task": 3308,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Egg Fried Rice for you: it contains egg (on your allergen list). Safe options instead:\n• Veg Manchurian (Regular) from Chaat Darbar 92: ₹228, 39 min, rated 4.9\n• Chilli Paneer from Chaat Darbar 92: ₹228, 26 min, rated 4.7\n• Veg Hakka Noodles from Chaat Darbar 92: ₹228, 34 min, rated 4.7\nShould I add the Veg Manchurian (Regular)?",
@@ -1293,27 +1355,27 @@
    ],
    "placed": true,
    "order_total": 100,
-   "tool_calls": 12,
+   "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    12304,
-    1105
+    2888,
+    1672
    ],
-   "latency_ms_task": 13409,
-   "input_tokens": 24365,
-   "output_tokens": 277,
-   "cost_usd": 0.008002,
+   "latency_ms_task": 4560,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
-   "llm_fallback_turns": 1,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
-   ],
+   "llm_fallback_turns": 0,
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [
-    "no answer after 8 steps"
+    "reading: gemini-3.5-flash-lite: HTTP 429: RESOURCE_EXHAUSTED You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.go; gemin"
    ],
    "replies": [
     "Here's your order from **Sweet Co 111**:\n• 1 × Gulab Jamun (Combo): ₹100\nItems ₹100 + delivery ₹58 + platform fee ₹5 + GST ₹5\nTotal **₹168**, arriving in about 49 min to Test address, Delhi.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_AJqrRAnJTWAl** is placed with Sweet Co 111: ₹168, arriving in about 49 min. I'll post live updates here."
+    "Done! Order **ord_F5K8aJgZtc7i** is placed with Sweet Co 111: ₹168, arriving in about 49 min. I'll post live updates here."
    ]
   },
   {
@@ -1345,26 +1407,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 272,
+   "order_total": 286,
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    4403,
-    1102
+    2254,
+    1138
    ],
-   "latency_ms_task": 5505,
-   "input_tokens": 11074,
-   "output_tokens": 68,
-   "cost_usd": 0.003492,
+   "latency_ms_task": 3392,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 114s after recent failures of every model"
    ],
-   "llm_errors": [],
    "replies": [
-    "Here's your order from **Dosa Darbar 58**:\n• 1 × Idli Sambar (Large): ₹272\nItems ₹272 + delivery ₹75 + platform fee ₹5 + GST ₹14\nTotal **₹366**, arriving in about 53 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_STTzSqO12Bwa** is placed with Dosa Darbar 58: ₹366, arriving in about 53 min. I'll post live updates here."
+    "Here's your order from **Masala Point 100**:\n• 1 × Veg Dum Biryani (Combo): ₹286\nItems ₹286 + delivery ₹32 + platform fee ₹5 + GST ₹14\nTotal **₹337**, arriving in about 25 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_uqU7PxfY1MHc** is placed with Masala Point 100: ₹337, arriving in about 25 min. I'll post live updates here."
    ]
   },
   {
@@ -1396,24 +1460,26 @@
    "tool_calls": 5,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2436,
-    1344,
-    440,
-    1080
+    2474,
+    1550,
+    713,
+    1171
    ],
-   "latency_ms_task": 5300,
+   "latency_ms_task": 5908,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I couldn't find chicken biryani near you in Pune. Closest match: **Butter Chicken (Special)** from Masala Kitchen 17 (₹286 each, ₹572 for 2, about 34 min). Should I add it?",
     "Here's your order from **Masala Kitchen 17**:\n• 2 × Butter Chicken (Special): ₹572\nItems ₹572 + delivery ₹43 + platform fee ₹5 + GST ₹29\nTotal **₹649**, arriving in about 34 min to Test address, Pune.\n⚠️ Item total ₹572 is above the budget of ₹500. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
     "Just to double-check before I order: Item total ₹572 is above the budget of ₹500. Reply **yes** again to place the ₹649 order, or tell me what to change.",
-    "Done! Order **ord_YpdoIdVm1Fvq** is placed with Masala Kitchen 17: ₹649, arriving in about 34 min. I'll post live updates here."
+    "Done! Order **ord_dH8EkwW7waQC** is placed with Masala Kitchen 17: ₹649, arriving in about 34 min. I'll post live updates here."
    ]
   },
   {
@@ -1443,26 +1509,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 405,
-   "tool_calls": 5,
+   "order_total": 341,
+   "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    5723,
-    1769
+    2237,
+    1162
    ],
-   "latency_ms_task": 7492,
-   "input_tokens": 13384,
-   "output_tokens": 85,
-   "cost_usd": 0.004228,
+   "latency_ms_task": 3399,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 102s after recent failures of every model"
    ],
-   "llm_errors": [],
    "replies": [
-    "Here's your order from **Sweet House 6**:\n• 1 × Millet Khichdi (Regular): ₹405\nItems ₹405 + delivery ₹75 + platform fee ₹5 + GST ₹20\nTotal **₹505**, arriving in about 47 min to Test address, Chennai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_vyIFOUojwsT8** is placed with Sweet House 6: ₹505, arriving in about 47 min. I'll post live updates here."
+    "Here's your order from **Tiffin Junction 90**:\n• 1 × Medu Vada (Special): ₹341\nItems ₹341 + delivery ₹37 + platform fee ₹5 + GST ₹17\nTotal **₹400**, arriving in about 23 min to Test address, Chennai.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_RN8tYkyuxrEQ** is placed with Tiffin Junction 90: ₹400, arriving in about 23 min. I'll post live updates here."
    ]
   },
   {
@@ -1496,17 +1564,21 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1962,
-    1499
+    2577,
+    1430
    ],
-   "latency_ms_task": 3461,
+   "latency_ms_task": 4007,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
-   "llm_errors": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 97s after recent failures of every model"
+   ],
    "replies": [
     "I can't order Chinese food for you: every Chinese dish near you either contains soy (on your allergen list) or isn't vegetarian. Safe options instead:\n• Rasmalai (Large) from Biryani Express 31: ₹124, 38 min, rated 4.9\n• Idli Sambar (Combo) from Chaat Hub 1: ₹343, 51 min, rated 4.9\n• Medu Vada from Sweet Corner 85: ₹341, 23 min, rated 4.9\nShould I add the Rasmalai (Large)?",
     "Here's your order from **Biryani Express 31**:\n• 1 × Rasmalai (Large): ₹124\nItems ₹124 + delivery ₹70 + platform fee ₹5 + GST ₹6\nTotal **₹205**, arriving in about 38 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change."
@@ -1537,15 +1609,17 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    440
+    476
    ],
-   "latency_ms_task": 440,
+   "latency_ms_task": 476,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Sure, but your cart is empty. Which dish or cuisine would you like?"
@@ -1582,16 +1656,18 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1605,
-    1405
+    1504,
+    1746
    ],
-   "latency_ms_task": 3010,
+   "latency_ms_task": 3250,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Egg Fried Rice for you: it contains egg (on your allergen list). Safe options instead:\n• Chilli Paneer from Royal Point 3: ₹184, 37 min, rated 4.9\n• Kung Pao Chicken (Large) from Royal Point 3: ₹277, 22 min, rated 4.8\n• Veg Manchurian (Combo) from Dosa Junction 51: ₹228, 27 min, rated 4.9\nShould I add the Chilli Paneer?",
@@ -1628,16 +1704,20 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2375
+    1879
    ],
-   "latency_ms_task": 2375,
+   "latency_ms_task": 1879,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
-   "llm_errors": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 84s after recent failures of every model"
+   ],
    "replies": [
     "Nothing near you in Hyderabad matches dessert places right now. Nothing else nearby fits your limits either. Want to try something else?"
    ]
@@ -1675,22 +1755,24 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    4409,
-    1012
+    2075,
+    1184
    ],
-   "latency_ms_task": 5421,
-   "input_tokens": 9719,
-   "output_tokens": 81,
-   "cost_usd": 0.003118,
+   "latency_ms_task": 3259,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 81s after recent failures of every model"
    ],
-   "llm_errors": [],
    "replies": [
     "Here's your order from **Spice Express 89**:\n• 1 × Jeera Rice: ₹341\nItems ₹341 + delivery ₹25 + platform fee ₹5 + GST ₹17\nTotal **₹388**, arriving in about 30 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_n1ZLJRveNOYd** is placed with Spice Express 89: ₹388, arriving in about 30 min. I'll post live updates here."
+    "Done! Order **ord_aKessyUrz2lr** is placed with Spice Express 89: ₹388, arriving in about 30 min. I'll post live updates here."
    ]
   },
   {
@@ -1720,22 +1802,22 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    4479,
-    1163
+    3604,
+    1127
    ],
-   "latency_ms_task": 5642,
-   "input_tokens": 10461,
-   "output_tokens": 71,
-   "cost_usd": 0.003316,
+   "latency_ms_task": 4731,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
-   ],
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Here's your order from **Grill Darbar 108**:\n• 2 × Hyderabadi Chicken Biryani (Large): ₹456\nItems ₹456 + delivery ₹75 + platform fee ₹5 + GST ₹23\nTotal **₹559**, arriving in about 39 min to Test address, Chennai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_2w9yStvrfEPA** is placed with Grill Darbar 108: ₹559, arriving in about 39 min. I'll post live updates here."
+    "Done! Order **ord_SWX1UtymryxB** is placed with Grill Darbar 108: ₹559, arriving in about 39 min. I'll post live updates here."
    ]
   },
   {
@@ -1765,26 +1847,28 @@
     "placed"
    ],
    "placed": true,
-   "order_total": 409,
-   "tool_calls": 6,
+   "order_total": 341,
+   "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    9521,
-    1096
+    2280,
+    1188
    ],
-   "latency_ms_task": 10617,
-   "input_tokens": 21318,
-   "output_tokens": 94,
-   "cost_usd": 0.00663,
+   "latency_ms_task": 3468,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
-   "llm_models": [
-    "gemini-3.5-flash-lite"
+   "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 70s after recent failures of every model"
    ],
-   "llm_errors": [],
    "replies": [
-    "Here's your order from **Tadka Cafe 73**:\n• 1 × Paneer Butter Masala (Special): ₹409\nItems ₹409 + delivery ₹59 + platform fee ₹5 + GST ₹20\nTotal **₹493**, arriving in about 31 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_WeR0sY4ikOvB** is placed with Tadka Cafe 73: ₹493, arriving in about 31 min. I'll post live updates here."
+    "Here's your order from **Sweet Corner 85**:\n• 1 × Medu Vada: ₹341\nItems ₹341 + delivery ₹26 + platform fee ₹5 + GST ₹17\nTotal **₹389**, arriving in about 23 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
+    "Done! Order **ord_lnNVK0AqpRUx** is placed with Sweet Corner 85: ₹389, arriving in about 23 min. I'll post live updates here."
    ]
   },
   {
@@ -1818,17 +1902,21 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    1885,
-    1387
+    1978,
+    1786
    ],
-   "latency_ms_task": 3272,
+   "latency_ms_task": 3764,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
-   "llm_errors": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
+   "llm_errors": [
+    "reading: LLM paused for 65s after recent failures of every model"
+   ],
    "replies": [
     "I can't order Chinese food for you: every Chinese dish near you either contains soy (on your allergen list) or isn't vegetarian. Safe options instead:\n• Veg Dum Biryani (Combo) from Masala Cafe 68: ₹184, 46 min, rated 4.9\n• Dabeli from Spice Point 50: ₹204, 30 min, rated 4.9\n• Pani Puri from Spice Point 50: ₹136, 32 min, rated 4.8\nShould I add the Veg Dum Biryani (Combo)?",
     "Here's your order from **Masala Cafe 68**:\n• 1 × Veg Dum Biryani (Combo): ₹184\nItems ₹184 + delivery ₹75 + platform fee ₹5 + GST ₹9\nTotal **₹273**, arriving in about 46 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change."
@@ -1859,15 +1947,17 @@
    "tool_calls": 0,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    429
+    464
    ],
-   "latency_ms_task": 429,
+   "latency_ms_task": 464,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "Sure, but your cart is empty. Which dish or cuisine would you like?"
@@ -1904,16 +1994,18 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    2536,
-    1548
+    2750,
+    1537
    ],
-   "latency_ms_task": 4084,
+   "latency_ms_task": 4287,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
    "mode": "llm",
    "llm_fallback_turns": 0,
    "llm_models": [],
+   "llm_read_turns": 0,
+   "llm_planned": false,
    "llm_errors": [],
    "replies": [
     "I can't order Egg Fried Rice for you: it contains egg (on your allergen list). (It isn't sold near you in Hyderabad either.) Safe options instead:\n• Hyderabadi Chicken Biryani (Combo) from Tiffin Express 76: ₹286, 24 min, rated 4.8\n• Mutton Biryani (Special) from Tiffin Express 76: ₹343, 27 min, rated 4.7\n• Millet Khichdi from Spice House 94: ₹322, 43 min, rated 4.9\nShould I add the Hyderabadi Chicken Biryani (Combo)?",

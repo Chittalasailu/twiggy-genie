@@ -135,8 +135,8 @@ tool can change the address, which comes only from the profile.
      screen, and must answer with one forced tool call, `understood`, whose fields are fixed. It has no Twiggy tools here.
      `to_parsed` checks the form and fills the same `Parsed`.
    - **If that fails**, the rule parser's reading stays. This covers an LLM that is down, one that takes longer than
-     `LLM_READ_SECONDS` (5, part of the 12 in `LLM_TURN_SECONDS`; all 12 if the rules understood nothing), a field of the wrong type, and a dish nobody mentioned.
-     The reason is in `llm_errors`. `LLM_READS_MESSAGES=0` switches the reader off.
+     `LLM_READ_SECONDS` (5, part of the 12 in `LLM_TURN_SECONDS`; all 12 if the rules understood nothing), a field of the
+     wrong type, a dish nobody mentioned, and a reading that leaves out the food. The reason is in `llm_errors`. `LLM_READS_MESSAGES=0` switches the reader off.
 2. **Safety first**: allergies and diets in the message join the session, and dishes that now break them leave the
    cart, before anything else happens. An allergy without a food ("I have allergies") is asked about. Until that is
    answered, `place_order` is blocked, and the answer is read only as a food to avoid, never as an order.
@@ -164,12 +164,13 @@ tool can change the address, which comes only from the profile.
    a request to act on; otherwise Genie says it didn't understand.
 
 Allergens and diet stated in chat stick for the whole session. Price, time and spice limits apply to the request
-they were said in.
+they were said in, unless the LLM reads them as a statement of their own ("I can't handle heat"): then they hold for the
+session too.
 
 ## Streaming and live updates
 
-`/api/chat` streams server-sent events: `session`, `tool_call`, `tool_result`, `guardrail`, `text` (token deltas
-in LLM mode), `cart`, `preview`, `order`, `notice` (the LLM planner failed and code answered instead), `error`, `done`
+`/api/chat` streams server-sent events: `session`, `tool_call`, `tool_result`, `guardrail`, `text` (whole
+paragraphs from code, token deltas when the LLM writes the reply), `cart`, `preview`, `order`, `notice` (the LLM planner failed and code answered instead), `error`, `done`
 (outcome, tool calls, latency, tokens, cost, `read_by`: `llm` or `rules`, and `understood`: what Genie took the message to
 mean). The browser reads them with `fetch` so the token stays in a header, never in a URL. `/api/orders/{id}/stream` pushes
 each status change until the order is delivered or cancelled.
@@ -197,7 +198,8 @@ each status change until the order is delivered or cancelled.
 - Once a message is read, code picks the dish and the LLM does not. That keeps a normal message at one LLM call, and the
   same reading always gives the same search. The cost is that a wish the form has no field for does not affect the choice.
 - A model that misses a time limit that was cut short, such as the 5 seconds for reading, is paused for only twice that
-  limit instead of 30 seconds, and one that was only busy (HTTP 503) gets two more tries and a pause of 10 seconds, so one slow reading does not switch the reader off for long. If the model stays slow, more
+  limit instead of 30 seconds, and one that was only busy (HTTP 503) gets two more tries and a pause of 10 seconds. After a rate limit the pause is what
+  Gemini asks for, at most 2 minutes, so one slow reading does not switch the reader off for long. If the model stays slow, more
   messages wait the full 5 seconds before the rules take over.
 - SQLite is the zero-setup default; Postgres via `DATABASE_URL` for deployment. No migrations tool yet
   (`create_all` on start); Alembic would be the next addition.
