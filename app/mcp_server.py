@@ -50,10 +50,22 @@ a valid confirmation id."""
 log = logging.getLogger("twiggy.mcp")
 
 
+# Other names clients use for the same argument
+ALIASES = {
+    "search_restaurants": {"veg": "veg_only", "price": "max_price", "rating": "min_rating", "max_eta": "max_eta_minutes",
+                           "eta": "max_eta_minutes"},
+    "add_to_cart": {"qty": "quantity"},
+    "update_cart_item": {"qty": "quantity"},
+}
+
+
 class TwiggyMCP(FastMCP):
     async def call_tool(self, name: str, arguments: dict):
         """Every failure is a JSON body {"code", "message"}, and an unknown search filter is an error: FastMCP drops
         arguments it doesn't know, which would silently ignore the filter."""
+        for alias, real in ALIASES.get(name, {}).items():
+            if alias in arguments and real not in arguments:
+                arguments = {**{k: v for k, v in arguments.items() if k != alias}, real: arguments[alias]}
         if name == "search_restaurants":
             known = [p for p in inspect.signature(search_restaurants).parameters if p != "ctx"]
             unknown = sorted(set(arguments) - set(known))
@@ -248,6 +260,9 @@ class BearerGate:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope.get("method") != "OPTIONS":
             headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+            if headers.get("accept", "*/*") == "*/*":  # a plain HTTP client; the MCP transport wants both types named
+                scope = {**scope, "headers": [*((k, v) for k, v in scope["headers"] if k.lower() != b"accept"),
+                                              (b"accept", b"application/json, text/event-stream")]}
             token = bearer_from_header(headers.get("authorization"))
 
             def check() -> bool:

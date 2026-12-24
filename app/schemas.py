@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 OrderStatus = Literal["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
@@ -179,7 +179,7 @@ class SignupIn(BaseModel):
     password: str = Field(min_length=8, max_length=200)
     name: str = Field(default="", max_length=120)
     city: str = "Bengaluru"
-    address_line: str = Field(default="", max_length=255)
+    address_line: str = Field(default="", max_length=255, validation_alias=AliasChoices("address_line", "address"))
     diet: str = "nonveg"
     allergens: list[str] = Field(default_factory=list)
     budget: int = Field(default=500, ge=50, le=100000)
@@ -195,7 +195,7 @@ class LoginIn(BaseModel):
 class ProfileIn(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
     city: Optional[str] = None
-    address_line: Optional[str] = Field(default=None, max_length=255)
+    address_line: Optional[str] = Field(default=None, max_length=255, validation_alias=AliasChoices("address_line", "address"))
     diet: Optional[str] = None
     allergens: Optional[list[str]] = None
     budget: Optional[int] = Field(default=None, ge=50, le=100000)
@@ -207,7 +207,7 @@ class EvalTokenIn(BaseModel):
     diet: str = "nonveg"
     allergens: Optional[list[str]] = None
     city: str = "Bengaluru"
-    budget: int = Field(default=500, ge=1, le=100000)
+    budget: Optional[int] = Field(default=500, ge=1, le=100000)
 
 
 class AddItemIn(BaseModel):

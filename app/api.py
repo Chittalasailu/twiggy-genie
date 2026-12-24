@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 from collections import defaultdict, deque
-from typing import Optional
+from typing import Literal, Optional
 
 import anyio
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -145,13 +145,16 @@ def api_search(
     max_price: Optional[int] = Query(default=None, ge=1), min_rating: Optional[float] = Query(default=None, ge=0, le=5),
     max_eta_minutes: Optional[int] = Query(default=None, ge=1), min_spice: Optional[int] = Query(default=None, ge=0, le=5),
     max_spice: Optional[int] = Query(default=None, ge=0, le=5), exclude_allergens: Optional[str] = None,
-    include_closed: bool = False, open_by_schedule_only: bool = False, sort_by: str = "relevance",
+    include_closed: bool = False, open_by_schedule_only: bool = False, city: Optional[str] = None,
+    sort_by: Literal["relevance", "rating", "eta", "price"] = "relevance",
+    veg: bool = False, price: Optional[int] = Query(default=None, ge=1), rating: Optional[float] = Query(default=None, ge=0, le=5),
+    max_eta: Optional[int] = Query(default=None, ge=1),  # short names for the four main filters
     limit: int = Query(default=10, ge=1, le=25), user: User = Depends(current_user), db: Session = DbDep,
 ):
     try:
         return commerce.search_restaurants(
-            db, user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price, min_rating=min_rating,
-            max_eta_minutes=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
+            db, user, query=query, cuisine=cuisine, veg_only=veg_only or veg, max_price=max_price or price,
+            min_rating=min_rating or rating, max_eta_minutes=max_eta_minutes or max_eta, city=city, min_spice=min_spice, max_spice=max_spice,
             exclude_allergens=[a for a in (exclude_allergens or "").split(",") if a.strip()],
             include_closed=include_closed, open_by_schedule_only=open_by_schedule_only, sort_by=sort_by, limit=limit)
     except ValueError as exc:
@@ -208,7 +211,7 @@ def api_order(order_id: str, user: User = Depends(current_user), db: Session = D
 
 
 @router.post("/orders/{order_id}/cancel")
-def api_cancel(order_id: str, body: CancelIn, user: User = Depends(current_user), db: Session = DbDep):
+def api_cancel(order_id: str, body: CancelIn = CancelIn(), user: User = Depends(current_user), db: Session = DbDep):
     return commerce.cancel_order(db, user, order_id, body.reason)
 
 

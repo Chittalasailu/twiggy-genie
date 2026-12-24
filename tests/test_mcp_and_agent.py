@@ -256,7 +256,7 @@ def test_time_limit_is_shared_by_all_steps_of_a_message(base_url, make_user, mon
     ("add_to_cart", {"dish_id": "D0001", "quantity": 50}, "INVALID_INPUT"),
     ("add_to_cart", {"dish_id": "D9999"}, "DISH_NOT_FOUND"),
     ("get_menu", {}, "INVALID_INPUT"),
-    ("search_restaurants", {"max_eta": 30}, "INVALID_INPUT"),
+    ("search_restaurants", {"colour": "red"}, "INVALID_INPUT"),
     ("no_such_tool", {}, "INVALID_INPUT"),
     ("place_order", {"confirmation_id": ""}, "CONFIRMATION_REQUIRED"),
 ])

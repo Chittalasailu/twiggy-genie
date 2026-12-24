@@ -168,6 +168,7 @@ _STOPWORDS = {
     "item", "items", "anything", "any", "like", "would", "love", "give", "find", "show", "need", "can", "you",
     "under", "below", "less", "than", "rs", "inr", "minutes", "mins", "min", "good", "nice", "best", "tasty",
     "restaurant", "restaurants", "place", "places", "near", "nearby", "kuch", "chahiye", "dedo", "do",
+    "that", "which", "arrive", "arrives", "arriving", "deliver", "delivered", "within", "no", "not", "without", "free", "only",
 }
 
 _TAGS = [
@@ -181,6 +182,20 @@ _TAGS = [
     (re.compile(r"prawn|crab|fish"), "seafood"),
     (re.compile(r"chicken|mutton|rogan|fish|prawn|crab|egg"), "nonveg meat"),
 ]
+
+
+_UNWANTED = re.compile(r"\b(?:no|without|allergic to)\s+((?:tree\s+)?[a-z]+)|\b((?:tree\s+)?[a-z]+)[- ]free\b", re.I)
+
+
+def _unwanted(query: str) -> tuple[str, list[str]]:
+    """"peanut free dessert" asks for a dessert, not for peanuts: the query without such foods, and their allergens."""
+    allergens = []
+    for m in _UNWANTED.finditer(query):
+        try:
+            allergens += normalize_allergens([m.group(1) or m.group(2)])
+        except ValueError:
+            pass  # no label for it on the menus, for example "sugar free"
+    return _UNWANTED.sub(" ", query), allergens
 
 
 def _tokens(text: str) -> list[str]:
@@ -209,7 +224,7 @@ def _haystack(d: Dish, r: Restaurant) -> set[str]:
     if d.spice_level >= 4:
         words += " spicy hot teekha"
     if d.veg_type == "veg":
-        words += " veg vegetarian"
+        words += " veg vegetarian" + (" jain" if d.jain_friendly else "")
     return set(_tokens(words))
 
 
@@ -233,10 +248,11 @@ def search_restaurants(
     limit: int = 10,
 ) -> SearchOut:
     city_name = normalize_city(city) if city else user.city
-    q_tokens = _tokens(query or "")
+    query, unwanted = _unwanted(query or "")
+    q_tokens = _tokens(query)
     if {"veg", "vegetarian"} & set(q_tokens) and "nonveg" not in q_tokens:
         veg_only = True  # "veg biryani" must never return a chicken biryani as a close match
-    extra = normalize_allergens(exclude_allergens or [])
+    extra = normalize_allergens([*(exclude_allergens or []), *unwanted])
     blocked_allergens = sorted(set(list(user.allergens or []) + extra))
     limit = max(1, min(int(limit or 10), 25))
     names_a_place = bool(q_tokens) and not set(q_tokens) <= _food_words()
@@ -453,8 +469,8 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1, replac
     d = find_dish(db, dish_id)
     r = db.get(Restaurant, d.restaurant_id)
     cart = _cart(db, user)
-    _ensure_orderable(db, user, r)
     _guard_dish(user, d)
+    _ensure_orderable(db, user, r)
     if cart.items and cart.restaurant_id != r.id:
         if not replace_cart:
             current = db.get(Restaurant, cart.restaurant_id)

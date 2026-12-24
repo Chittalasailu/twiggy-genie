@@ -94,7 +94,7 @@ def create_eval_user(db: Session, body: EvalTokenIn) -> tuple[User, str]:
     v = _validated(body.diet, body.allergens or [], body.city)
     lat, lng = CITY_CENTERS[v["city"]]
     user = User(id=new_id("usr"), email=None, name="Eval user", password_hash=None, diet=v["diet"],
-                allergens=v["allergens"], budget=body.budget, city=v["city"],
+                allergens=v["allergens"], budget=body.budget or 500, city=v["city"],
                 address_line=f"Test address, {v['city']}", lat=lat, lng=lng, is_eval=True)
     db.add(user)
     db.flush()
