@@ -57,3 +57,23 @@ def test_lenient_request_bodies(base_url):
     httpx.put(f"{base_url}/api/me", json={"address": "12 MG Road"}, headers=h).raise_for_status()
     assert httpx.get(f"{base_url}/api/me", headers=h).json()["address_line"] == "12 MG Road"
     assert httpx.post(f"{base_url}/api/orders/ord_none/cancel", headers=h).status_code == 404
+
+
+@pytest.mark.parametrize("query, never", [
+    ("dessert without dairy or peanut", {"dairy", "peanut"}), ("dessert, no dairy, peanuts", {"dairy", "peanut"}),
+    ("dessert without any peanut", {"peanut"}), ("do not include egg", {"egg"}), ("allergic to peanuts and dairy", {"peanut", "dairy"}),
+])
+def test_every_allergen_the_query_rules_out(base_url, make_user, query, never):
+    found = dishes(call(base_url, make_user(diet="nonveg")["token"], "search_restaurants", query=query, limit=25))
+    assert not any(never & set(d["allergens"]) for d in found)
+    assert found or never == {"dairy", "peanut"} and "dessert" in query  # every dessert has one of the two
+
+
+def test_other_words_the_query_rules_out(base_url, make_user):
+    token = make_user(diet="nonveg", city="Mumbai")["token"]
+    found = dishes(call(base_url, token, "search_restaurants", query="biryani without chicken"))
+    assert found and all("Biryani" in d["name"] and "Chicken" not in d["name"] for d in found)
+    found = dishes(call(base_url, token, "search_restaurants", query="not spicy"))
+    assert found and all(d["spice_level"] < 4 for d in found)
+    assert dishes(call(base_url, token, "search_restaurants", query="biryani free delivery"))
+    assert not call(base_url, token, "add_to_cart", dish_id=found[0]["id"], qty=3, quantity=1).ok

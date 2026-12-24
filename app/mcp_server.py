@@ -64,7 +64,9 @@ class TwiggyMCP(FastMCP):
         """Every failure is a JSON body {"code", "message"}, and an unknown search filter is an error: FastMCP drops
         arguments it doesn't know, which would silently ignore the filter."""
         for alias, real in ALIASES.get(name, {}).items():
-            if alias in arguments and real not in arguments:
+            if alias in arguments and real in arguments:
+                raise ToolError(json.dumps({"code": "INVALID_INPUT", "message": f"{alias} and {real} mean the same: send one."}))
+            if alias in arguments:
                 arguments = {**{k: v for k, v in arguments.items() if k != alias}, real: arguments[alias]}
         if name == "search_restaurants":
             known = [p for p in inspect.signature(search_restaurants).parameters if p != "ctx"]
@@ -260,7 +262,7 @@ class BearerGate:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope.get("method") != "OPTIONS":
             headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-            if headers.get("accept", "*/*") == "*/*":  # a plain HTTP client; the MCP transport wants both types named
+            if scope.get("method") == "POST" and headers.get("accept", "*/*") == "*/*":  # a plain HTTP client; the MCP transport wants both types named
                 scope = {**scope, "headers": [*((k, v) for k, v in scope["headers"] if k.lower() != b"accept"),
                                               (b"accept", b"application/json, text/event-stream")]}
             token = bearer_from_header(headers.get("authorization"))

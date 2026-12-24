@@ -22,6 +22,7 @@ from . import config
 from .db import session_scope
 from .geo import CITY_CENTERS, eta_minutes, normalize_city, road_km, travel_minutes
 from .guardrails import (
+    ALLERGEN_WORDS,
     check_dish,
     dish_allergens,
     normalize_allergens,
@@ -184,18 +185,26 @@ _TAGS = [
 ]
 
 
-_UNWANTED = re.compile(r"\b(?:no|without|allergic to)\s+((?:tree\s+)?[a-z]+)|\b((?:tree\s+)?[a-z]+)[- ]free\b", re.I)
+_ALLERGEN = r"(?:tree[ -]?)?(?:" + "|".join(sorted(ALLERGEN_WORDS, key=len, reverse=True)) + r")s?"
+# "no dairy", "not too spicy", "without dairy or peanuts", "do not include egg"; "nut free", but not "free delivery"
+_UNWANTED = re.compile(
+    r"\b(?:no|not|without|avoid|allergic to|(?:do not|don'?t) (?:include|add|want))\s+(?:(?:any|added|too|more)\s+)?"
+    rf"((?:tree[ -])?[a-z]+(?:(?:\s*,\s*|\s+(?:or|and|nor)\s+)(?:no\s+)?{_ALLERGEN}\b)*)"
+    r"|\b((?:tree[ -])?[a-z]+)[- ]free\b(?!\s+delivery)", re.I)
 
 
-def _unwanted(query: str) -> tuple[str, list[str]]:
-    """"peanut free dessert" asks for a dessert, not for peanuts: the query without such foods, and their allergens."""
-    allergens = []
+def _unwanted(query: str) -> tuple[str, list[str], set[str]]:
+    """"peanut free dessert" asks for a dessert, not for peanuts. Returns the query without what it rules out, the
+    allergens among that, and the other words ("biryani without chicken")."""
+    allergens, others = [], set()
     for m in _UNWANTED.finditer(query):
-        try:
-            allergens += normalize_allergens([m.group(1) or m.group(2)])
-        except ValueError:
-            pass  # no label for it on the menus, for example "sugar free"
-    return _UNWANTED.sub(" ", query), allergens
+        for word in re.split(r"\s*,\s*|\s+(?:or|and|nor)\s+", (m.group(1) or m.group(2)).lower()):
+            word = word.removeprefix("no ")
+            try:
+                allergens += normalize_allergens([word])
+            except ValueError:
+                others |= set(_tokens(word))
+    return _UNWANTED.sub(" ", query).strip(" ,.!?"), allergens, others
 
 
 def _tokens(text: str) -> list[str]:
@@ -248,8 +257,8 @@ def search_restaurants(
     limit: int = 10,
 ) -> SearchOut:
     city_name = normalize_city(city) if city else user.city
-    query, unwanted = _unwanted(query or "")
-    q_tokens = _tokens(query)
+    wanted, unwanted, avoid = _unwanted(query or "")
+    q_tokens = _tokens(wanted)
     if {"veg", "vegetarian"} & set(q_tokens) and "nonveg" not in q_tokens:
         veg_only = True  # "veg biryani" must never return a chicken biryani as a close match
     extra = normalize_allergens([*(exclude_allergens or []), *unwanted])
@@ -281,6 +290,8 @@ def search_restaurants(
         matched = []
         for d in r.dishes:
             if veg_only and d.veg_type != "veg":
+                continue
+            if avoid & _haystack(d, r):
                 continue
             if max_price is not None and d.price > max_price:
                 continue

@@ -21,7 +21,7 @@ _DIET_ALIASES = {
     "nonvegetarian": "nonveg", "non-vegetarian": "nonveg", "omnivore": "nonveg", "any": "nonveg",
 }
 
-_ALLERGEN_ALIASES = {
+ALLERGEN_WORDS = {
     alias: allergens for allergens, aliases in {
         ("dairy",): "dairy milk lactose cheese paneer ghee butter cream curd dahi yogurt yoghurt doodh dudh",
         ("gluten",): "gluten wheat maida",
@@ -56,7 +56,7 @@ def normalize_allergens(values: Iterable[str] | None) -> list[str]:
     out: list[str] = []
     for raw in values or []:
         key = re.sub(r"[-\s]+", "_", str(raw).strip().lower())
-        mapped = _ALLERGEN_ALIASES.get(key) or _ALLERGEN_ALIASES.get(key.removesuffix("s"))
+        mapped = ALLERGEN_WORDS.get(key) or ALLERGEN_WORDS.get(key.removesuffix("s"))
         if mapped is None:
             raise ValueError(f"unknown allergen '{raw}'; use any of {', '.join(ALLERGENS)}")
         for a in mapped:
