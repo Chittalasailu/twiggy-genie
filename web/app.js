@@ -20,6 +20,7 @@ const state = {
   token: localStorage.getItem("twiggy_token"),
   profile: null,
   sessionId: localStorage.getItem("twiggy_chat"),
+  saved: 0, // messages the server has stored for this chat
   busy: false,
   speak: false,
   orderStream: null,
@@ -145,8 +146,9 @@ function logout() {
   state.token = null;
   localStorage.removeItem("twiggy_token");
   localStorage.removeItem("twiggy_chat");
-  sessionStorage.removeItem("twiggy_sending");
+  sessionStorage.removeItem("twiggy_sent");
   state.sessionId = null;
+  state.saved = 0;
   // A request cut off by this logout never settles, so its own cleanup won't run.
   state.cartBusy = $("#btnCancelOrder").disabled = false;
   // The next person to log in on this device must not see this user's order, cart, token or form values.
@@ -257,10 +259,11 @@ async function send(text) {
     $("#input").value = "";
     $("#limitNote").hidden = true;
   }
-  sessionStorage.setItem("twiggy_sending", text);
+  sessionStorage.setItem("twiggy_sent", JSON.stringify({ text, saved: state.saved }));
   $("#messages").setAttribute("aria-busy", "true"); // screen readers read the finished reply, not every token
   const trace = addEl("trace", "");
   let bubble = null, reply = "", finished = false;
+  const endBubble = () => { bubble?.classList.remove("cursor"); bubble = null; reply = ""; };
   const stream = state.chatStream = new AbortController(); // aborted by logout()
 
   try {
@@ -271,7 +274,7 @@ async function send(text) {
       signal: stream.signal,
     }).catch(() => { throw new Error(UNREACHABLE); });
     if (!res.ok) {
-      sessionStorage.removeItem("twiggy_sending");
+      sessionStorage.removeItem("twiggy_sent");
       throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
     }
     for await (const ev of sse(res)) {
@@ -297,22 +300,25 @@ async function send(text) {
           break;
         case "notice":
         case "error":
+          endBubble(); // text after this belongs below it
           addEl("notice warn", esc(ev.message));
           break;
-        case "text":
+        case "text": {
+          const box = $("#messages");
+          const follow = !bubble || box.scrollHeight - box.scrollTop - box.clientHeight < 40; // not if the user scrolled up
           if (!bubble) bubble = addEl("msg bot cursor", "");
           reply += ev.delta;
           bubble.innerHTML = md(reply);
-          bubble.scrollIntoView({ block: "end" });
+          if (follow) box.scrollTop = box.scrollHeight;
           break;
+        }
         case "cart":
           cartChanged(ev.cart);
           break;
         case "preview":
           retirePreviews();
-          if (bubble) { bubble.classList.remove("cursor"); }
+          endBubble();
           previewCard(ev.preview);
-          bubble = null; reply = "";
           break;
         case "order":
           if (ev.order.status === "PLACED") { orderCard(ev.order); watchOrder(ev.order.order_id); }
@@ -321,7 +327,8 @@ async function send(text) {
           break;
         case "done":
           finished = true;
-          sessionStorage.removeItem("twiggy_sending");
+          if (ev.outcome !== "error") state.saved += 2;
+          sessionStorage.removeItem("twiggy_sent");
           if (bubble) bubble.classList.remove("cursor");
           if (ev.reply) speak(ev.reply);
           trace.title = `${ev.tool_calls} tool calls · ${ev.latency_ms} ms · ${ev.mode} mode`;
@@ -343,30 +350,39 @@ async function send(text) {
   }
 }
 
-const lastSent = (h) => h.messages.filter((m) => m.role === "user").pop()?.content;
+// The count tells a repeated "yes" from the one before it. The server keeps 20 messages, so from there only the text can.
+const isSaved = (h, sent) => h.messages.filter((m) => m.role === "user").pop()?.content === sent.text
+  && (h.messages.length > sent.saved || sent.saved >= 20);
 
 // The page was reloaded during a reply. The server finishes that turn before saving it, so wait for it to appear.
-async function restoreCutOff(text) {
-  const owner = state.token, bubble = addUser(text);
+async function restoreCutOff(sent) {
+  const owner = state.token;
+  addUser(sent.text);
+  const waiting = addEl("trace", "");
   let reply = "";
   for (let i = 0; state.sessionId && !reply && i < 15; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const h = await api(`/api/chat/${state.sessionId}`).catch(() => null);
-    if (owner !== state.token || bubble !== $("#messages").lastElementChild) return; // logged out, or a new message was sent
-    if (h && lastSent(h) === text) reply = h.messages.at(-1).content;
+    if (owner !== state.token || waiting !== $("#messages").lastElementChild) { // logged out, or a new message was sent
+      waiting.remove();
+      return;
+    }
+    if (h && isSaved(h, sent)) { reply = h.messages.at(-1).content; state.saved = h.messages.length; }
   }
-  sessionStorage.removeItem("twiggy_sending");
+  waiting.remove();
+  sessionStorage.removeItem("twiggy_sent");
   if (reply) { addEl("msg bot", md(reply)); refreshCart(); }
   else addEl("notice warn", "The page reloaded before Genie answered. Check your cart, then send that again if you need to.");
 }
 
 async function restoreChat() {
   if ($("#messages").children.length) return;
-  let sending = sessionStorage.getItem("twiggy_sending");
+  let sent = JSON.parse(sessionStorage.getItem("twiggy_sent"));
   if (state.sessionId) {
     try {
       const h = await api(`/api/chat/${state.sessionId}`);
-      if (sending && lastSent(h) === sending) { sessionStorage.removeItem("twiggy_sending"); sending = null; }
+      state.saved = h.messages.length;
+      if (sent && isSaved(h, sent)) { sessionStorage.removeItem("twiggy_sent"); sent = null; }
       for (const m of h.messages) {
         if (m.role === "user") addUser(m.content);
         else if (m.content) addEl("msg bot", md(m.content));
@@ -381,7 +397,7 @@ async function restoreChat() {
       localStorage.removeItem("twiggy_chat");
     }
   }
-  if (sending) await restoreCutOff(sending);
+  if (sent) await restoreCutOff(sent);
   if (!$("#messages").children.length) {
     addEl("msg bot", md(`Hi${state.profile.name ? " " + state.profile.name.split(" ")[0] : ""}! I'm **Genie**. Tell me what you feel like eating and I'll find something that fits your diet, allergies and budget. I'll always show you the cart before ordering.`));
   }

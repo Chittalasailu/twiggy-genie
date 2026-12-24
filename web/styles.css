@@ -83,6 +83,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .msg.cursor::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
 @keyframes blink { 50% { opacity: 0; } }
 .trace { align-self: flex-start; max-width: 88%; display: flex; flex-direction: column; gap: .25rem; }
+.trace:empty:last-child::after { content: "Genie is thinking…"; font-size: .85rem; color: var(--muted); }
 .tool { font-size: .8rem; border: 1px dashed #d9cdbf; border-radius: 10px; background: #fffdfa; }
 .tool summary { cursor: pointer; padding: .35rem .6rem; list-style: none; display: flex; gap: .4rem; align-items: baseline; }
 .tool summary::-webkit-details-marker { display: none; }
