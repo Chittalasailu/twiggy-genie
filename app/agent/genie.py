@@ -469,7 +469,7 @@ async def vague(turn: Turn, mode: str, cart: dict, removed: list[dict], clarifie
         if not turn.prior_pending:
             await turn.say(f"Your cart has {item_list(cart['items'])} from {cart['restaurant_name']}. Tell me a change, for "
                            "example \"make it two\" or \"also add an idli\", or say yes to see the total.")
-    elif clarified or p.recommend:  # one question is enough: suggest something
+    elif clarified:  # one question is enough: suggest something
         await rules.offer_instead(turn, "Here's an idea.")
     else:
         when, idea, _ = time_of_day_hint()
