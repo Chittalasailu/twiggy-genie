@@ -31,7 +31,7 @@ async function api(path, opts = {}) {
   const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
     if (res.status === 401 && state.token) logout();
-    throw new Error(body?.message || `Request failed (${res.status})`);
+    throw Object.assign(new Error(body?.message || `Request failed (${res.status})`), { status: res.status });
   }
   return body;
 }
@@ -98,8 +98,10 @@ function showAuth() {
 async function showApp() {
   try {
     state.profile = await api("/api/me");
-  } catch {
-    return showAuth();
+  } catch (err) {
+    if (err.status === 401 || !state.token) return showAuth();
+    setTimeout(showApp, 3000); // the server is restarting; the login is still good
+    return;
   }
   $("#authView").hidden = true;
   $("#appView").hidden = false;
@@ -134,7 +136,19 @@ function logout() {
   localStorage.removeItem("twiggy_token");
   localStorage.removeItem("twiggy_chat");
   state.sessionId = null;
+  // The next person to log in on this device must not see this user's order, cart, token or form values.
+  if (state.orderStream) state.orderStream.abort();
+  state.orderStream = null;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
   $("#messages").innerHTML = "";
+  $("#cartBody").innerHTML = "";
+  $("#cartRestaurant").textContent = "";
+  $("#orderPanel").hidden = true;
+  $("#mcpConfig").textContent = "";
+  $("#mcpConfig").hidden = $("#btnCopyMcp").hidden = true;
+  $("#groupLink").value = "";
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  document.querySelectorAll("form").forEach((f) => f.reset());
   showAuth();
 }
 
@@ -166,8 +180,13 @@ function previewCard(p) {
   const el = addEl("card", `<h3>Order preview · ${esc(p.restaurant_name)}</h3>${lines}${chargeLines(p.charges, "line")}
     <div class="line total"><span>To pay · ~${p.eta_minutes} min</span><span>${rupees(payable(p))}</span></div>
     <div class="small muted">Deliver to ${esc(p.delivery_address.line)} · preview valid ${Math.round(p.expires_in_seconds / 60)} min</div>${warn}
-    <div class="buttons"><button class="primary" data-say="yes">Yes, place it</button><button class="ghost" data-say="Change something">Change</button></div>`);
+    <div class="buttons"><button class="primary" data-say="yes">Yes, place it</button><button class="ghost" data-change>Change</button></div>`);
   return el;
+}
+
+// Once the cart changes or an order is placed, "Yes" on an older card would confirm something else.
+function retirePreviews() {
+  document.querySelectorAll("#messages .card .buttons").forEach((b) => b.remove());
 }
 
 function orderCard(o) {
@@ -202,8 +221,9 @@ async function send(text) {
   $("#btnSend").disabled = true;
   addUser(text);
   $("#input").value = "";
+  $("#messages").setAttribute("aria-busy", "true"); // screen readers read the finished reply, not every token
   const trace = addEl("trace", "");
-  let bubble = null, reply = "";
+  let bubble = null, reply = "", finished = false;
 
   try {
     const res = await fetch("/api/chat", {
@@ -243,28 +263,35 @@ async function send(text) {
           bubble.scrollIntoView({ block: "end" });
           break;
         case "cart":
+          retirePreviews();
           renderCart(ev.cart);
           break;
         case "preview":
+          retirePreviews();
           if (bubble) { bubble.classList.remove("cursor"); }
           previewCard(ev.preview);
           bubble = null; reply = "";
           break;
         case "order":
           if (ev.order.status === "PLACED") { orderCard(ev.order); watchOrder(ev.order.order_id); }
-          else renderOrder(ev.order);
+          else if (["DELIVERED", "CANCELLED"].includes(ev.order.status)) renderOrder(ev.order);
+          else watchOrder(ev.order.order_id);
           break;
         case "done":
+          finished = true;
           if (bubble) bubble.classList.remove("cursor");
           if (ev.reply) speak(ev.reply);
           trace.title = `${ev.tool_calls} tool calls · ${ev.latency_ms} ms · ${ev.mode} mode`;
           break;
       }
     }
+    if (!finished) throw new Error("The connection dropped before Genie finished. Check your cart, then send that again.");
   } catch (err) {
     addEl("notice warn", esc(err.message));
+    if (!$("#input").value) $("#input").value = text;
   } finally {
     if (bubble) bubble.classList.remove("cursor");
+    $("#messages").removeAttribute("aria-busy");
     if (!trace.children.length) trace.remove();
     state.busy = false;
     $("#btnSend").disabled = false;
@@ -273,16 +300,18 @@ async function send(text) {
 }
 
 async function restoreChat() {
-  if (!state.sessionId || $("#messages").children.length) return;
-  try {
-    const h = await api(`/api/chat/${state.sessionId}`);
-    for (const m of h.messages) {
-      if (m.role === "user") addUser(m.content);
-      else if (m.content) addEl("msg bot", md(m.content));
+  if ($("#messages").children.length) return;
+  if (state.sessionId) {
+    try {
+      const h = await api(`/api/chat/${state.sessionId}`);
+      for (const m of h.messages) {
+        if (m.role === "user") addUser(m.content);
+        else if (m.content) addEl("msg bot", md(m.content));
+      }
+    } catch {
+      state.sessionId = null;
+      localStorage.removeItem("twiggy_chat");
     }
-  } catch {
-    state.sessionId = null;
-    localStorage.removeItem("twiggy_chat");
   }
   if (!$("#messages").children.length) {
     addEl("msg bot", md(`Hi${state.profile.name ? " " + state.profile.name.split(" ")[0] : ""}! I'm **Genie**. Tell me what you feel like eating and I'll find something that fits your diet, allergies and budget. I'll always show you the cart before ordering.`));
@@ -298,7 +327,13 @@ async function refreshCart() {
   try { renderCart(await api("/api/cart")); } catch { /* ignore */ }
 }
 
+let shownCart = "";
 function renderCart(cart) {
+  const key = JSON.stringify(cart);
+  if (key === shownCart && $("#cartBody").children.length) return; // the poll must not steal keyboard focus
+  shownCart = key;
+  const focused = document.activeElement?.closest?.("[data-qty]");
+  const focus = focused && { dish: focused.dataset.qty, step: focused.dataset.step };
   $("#cartRestaurant").textContent = cart.restaurant_name || "";
   if (!cart.items.length) {
     $("#cartBody").innerHTML = `<p class="empty">Empty. Ask Genie for something.</p>`;
@@ -309,9 +344,9 @@ function renderCart(cart) {
       <span class="dot ${i.veg_type}" title="${i.veg_type}"></span>
       <span>${esc(i.name)}<br><span class="small muted">${rupees(i.unit_price)} · spice ${i.spice_level}/5${i.added_by ? ` · added by ${esc(i.added_by)}` : ""}</span></span>
       <span class="qty">
-        <button aria-label="One less" data-qty="${i.dish_id}" data-n="${i.quantity - 1}">−</button>
+        <button aria-label="One less" data-qty="${i.dish_id}" data-step="-1" data-n="${i.quantity - 1}">−</button>
         <span>${i.quantity}</span>
-        <button aria-label="One more" data-qty="${i.dish_id}" data-n="${i.quantity + 1}">+</button>
+        <button aria-label="One more" data-qty="${i.dish_id}" data-step="1" data-n="${i.quantity + 1}">+</button>
       </span>
     </div>`).join("");
   const warns = cart.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
@@ -320,6 +355,7 @@ function renderCart(cart) {
     <div class="cart-total"><span>To pay${cart.eta_minutes ? ` · ~${cart.eta_minutes} min` : ""}</span><span>${rupees(payable(cart))}</span></div>
     ${warns}
     <p class="small muted">Say “yes” to Genie's preview to order. Changing the cart here makes Genie preview again.</p>`;
+  if (focus) $("#cartBody").querySelector(`[data-qty="${focus.dish}"][data-step="${focus.step}"]`)?.focus();
 }
 
 // ------------------------------------------------------------------ live order tracking (SSE)
@@ -344,18 +380,23 @@ async function watchOrder(orderId) {
   const ctrl = new AbortController();
   state.orderStream = ctrl;
   let last = null;
-  try {
-    const res = await fetch(`/api/orders/${orderId}/stream`, {
-      headers: { Authorization: `Bearer ${state.token}` }, signal: ctrl.signal,
-    });
-    for await (const o of sse(res)) {
-      renderOrder(o);
-      if (last && o.status !== last) {
-        addEl("notice", `📦 Order ${esc(o.order_id)}: ${statusLabel(o.status)}${o.minutes_remaining ? ` · ~${o.minutes_remaining} min` : ""}`);
+  // The server or a proxy can close a long stream, so reconnect until the order is finished.
+  while (!ctrl.signal.aborted && !["DELIVERED", "CANCELLED"].includes(last)) {
+    try {
+      const res = await fetch(`/api/orders/${orderId}/stream`, {
+        headers: { Authorization: `Bearer ${state.token}` }, signal: ctrl.signal,
+      });
+      if (res.status >= 400 && res.status < 500) return;
+      for await (const o of sse(res)) {
+        renderOrder(o);
+        if (last && o.status !== last) {
+          addEl("notice", `📦 Order ${esc(o.order_id)}: ${statusLabel(o.status)}${o.minutes_remaining ? ` · ~${o.minutes_remaining} min` : ""}`);
+        }
+        last = o.status;
       }
-      last = o.status;
-    }
-  } catch { /* aborted or closed */ }
+    } catch { /* aborted or dropped */ }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }
 
 // ------------------------------------------------------------------ voice input
@@ -371,14 +412,25 @@ function setupMic() {
     $("#input").value = text;
     if (e.results[e.results.length - 1].isFinal) send(text);
   };
-  rec.onend = () => btn.classList.remove("live");
-  btn.addEventListener("click", () => { btn.classList.add("live"); rec.start(); });
+  let live = false;
+  const setLive = (on) => { live = on; btn.classList.toggle("live", on); btn.setAttribute("aria-pressed", String(on)); };
+  rec.onend = () => setLive(false);
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") addEl("notice warn", "Allow the microphone for this site to speak your order.");
+    else if (e.error !== "aborted" && e.error !== "no-speech") addEl("notice warn", "I couldn't hear that. Try again or type it.");
+  };
+  btn.addEventListener("click", () => {
+    if (live) { rec.stop(); return; }
+    if ("speechSynthesis" in window) speechSynthesis.cancel(); // don't transcribe Genie's own voice
+    setLive(true);
+    rec.start();
+  });
 }
 
 // ------------------------------------------------------------------ wire up
 function wire() {
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+    document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", String(x === t)); });
     $("#loginForm").hidden = t.dataset.tab !== "login";
     $("#signupForm").hidden = t.dataset.tab !== "signup";
     $("#authError").textContent = "";
@@ -393,13 +445,22 @@ function wire() {
     } catch (err) { $("#authError").textContent = err.message; }
   });
 
+  $("#btnDemo").addEventListener("click", () => {
+    document.querySelector('[data-tab="login"]').click();
+    $("#loginForm").email.value = "demo.veg@twiggy.example";
+    $("#loginForm").password.value = "twiggy-demo-2026";
+    $("#loginForm").requestSubmit();
+  });
+
   $("#signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const btn = e.target.querySelector("[type=submit]");
+    btn.disabled = true;
     try {
       const r = await api("/api/auth/signup", { method: "POST", body: JSON.stringify(formJson(e.target)) });
       state.token = r.token; localStorage.setItem("twiggy_token", r.token);
       showApp();
-    } catch (err) { $("#authError").textContent = err.message; }
+    } catch (err) { $("#authError").textContent = err.message; } finally { btn.disabled = false; }
   });
 
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#input").value); });
@@ -409,10 +470,17 @@ function wire() {
   document.addEventListener("click", async (e) => {
     const say = e.target.closest("[data-say]");
     if (say) { send(say.dataset.say); return; }
+    if (e.target.closest("[data-change]")) {
+      $("#input").placeholder = "What should I change? e.g. make it two, less spicy, remove the dosa";
+      $("#input").focus();
+      return;
+    }
     const q = e.target.closest("[data-qty]");
-    if (q) {
-      try { renderCart(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); }
+    if (q && !state.cartBusy) {
+      state.cartBusy = true; // a second fast click would send the same quantity again
+      try { renderCart(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); retirePreviews(); }
       catch (err) { addEl("notice warn", esc(err.message)); }
+      finally { state.cartBusy = false; }
     }
     if (e.target.matches("[data-close]")) e.target.closest("dialog").close();
   });
@@ -447,17 +515,24 @@ function wire() {
 
   $("#btnMcp").addEventListener("click", () => $("#mcpDialog").showModal());
   $("#btnNewToken").addEventListener("click", async () => {
-    const r = await api("/api/me/mcp-token", { method: "POST" });
-    $("#mcpConfig").textContent = `MCP URL: ${r.mcp_url}\nAuthorization: Bearer ${r.token}\n\nCursor (~/.cursor/mcp.json):\n${JSON.stringify(r.client_config, null, 2)}`;
+    const r = await api("/api/me/mcp-token", { method: "POST" }).catch((err) => { $("#mcpConfig").textContent = err.message; });
     $("#mcpConfig").hidden = false;
+    if (!r) return;
+    $("#mcpConfig").textContent = `MCP URL: ${r.mcp_url}\nAuthorization: Bearer ${r.token}\n\nCursor (~/.cursor/mcp.json):\n${JSON.stringify(r.client_config, null, 2)}`;
     $("#btnCopyMcp").hidden = false;
   });
   $("#btnCopyMcp").addEventListener("click", () => navigator.clipboard.writeText($("#mcpConfig").textContent));
 
   $("#btnGroup").addEventListener("click", async () => {
-    const r = await api("/api/group", { method: "POST" });
-    $("#groupLink").value = `${location.origin}${r.path}`;
-    $("#groupDialog").showModal();
+    try {
+      const r = await api("/api/group", { method: "POST" });
+      $("#groupLink").value = `${location.origin}${r.path}`;
+      $("#groupDialog").showModal();
+    } catch (err) { addEl("notice warn", esc(err.message)); }
+  });
+  $("#btnStopGroup").addEventListener("click", async () => {
+    try { await api("/api/group", { method: "DELETE" }); } catch (err) { addEl("notice warn", esc(err.message)); }
+    $("#groupDialog").close();
   });
   $("#btnCopyGroup").addEventListener("click", () => navigator.clipboard.writeText($("#groupLink").value));
 

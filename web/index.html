@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Twiggy Genie</title>
   <meta name="description" content="Order food from Twiggy by chatting with Genie.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23e8590c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'>T</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23c2410c'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'>T</text></svg>">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -26,8 +26,8 @@
       <h1>Order food by just saying it.</h1>
       <p class="muted">Genie finds dishes that fit your diet, allergens and budget, shows you the cart, and only orders when you say yes.</p>
       <div class="tabs" role="tablist">
-        <button role="tab" class="tab active" data-tab="login">Log in</button>
-        <button role="tab" class="tab" data-tab="signup">Sign up</button>
+        <button role="tab" class="tab active" data-tab="login" aria-selected="true">Log in</button>
+        <button role="tab" class="tab" data-tab="signup" aria-selected="false">Sign up</button>
       </div>
       <form id="loginForm" class="form">
         <label>Email <input name="email" type="email" autocomplete="email" required></label>
@@ -55,6 +55,7 @@
         <button class="primary" type="submit">Create account</button>
       </form>
       <p class="error" id="authError" role="alert"></p>
+      <p class="small">Just looking? <button type="button" class="link" id="btnDemo">Use the demo account</button></p>
       <p class="muted small">Graders and MCP clients can skip this: <code>POST /api/eval/token</code> returns a bearer token (see README).</p>
     </section>
   </main>
@@ -111,8 +112,8 @@
         <label>Default budget (₹) <input name="budget" type="number" min="50"></label>
       </div>
       <fieldset class="allergens"><legend>Allergies</legend><div class="allergen-list" data-allergens></div></fieldset>
-      <p class="error" id="profileError"></p>
-      <div class="actions"><button value="cancel" class="ghost" formnovalidate>Cancel</button><button class="primary" id="saveProfile" value="save">Save</button></div>
+      <p class="error" id="profileError" role="alert"></p>
+      <div class="actions"><button type="button" class="ghost" data-close>Cancel</button><button class="primary" id="saveProfile" value="save">Save</button></div>
     </form>
   </dialog>
 
@@ -129,9 +130,9 @@
   <dialog id="groupDialog">
     <div class="form">
       <h2>Group order</h2>
-      <p class="small muted">Share this link. Friends can add dishes from your cart's restaurant; your diet and allergen rules still apply, and only you can place the order.</p>
+      <p class="small muted">Share this link. Friends can add dishes from your cart's restaurant; your diet and allergen rules still apply, and only you can place the order. The link closes when you order.</p>
       <input id="groupLink" readonly aria-label="Group order link">
-      <div class="actions"><button class="ghost" id="btnCopyGroup">Copy link</button><button class="ghost" data-close>Close</button></div>
+      <div class="actions"><button class="ghost" id="btnStopGroup">Stop sharing</button><button class="ghost" id="btnCopyGroup">Copy link</button><button class="ghost" data-close>Close</button></div>
     </div>
   </dialog>
 

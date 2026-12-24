@@ -18,7 +18,7 @@
       <h1 id="title">Loading…</h1>
       <p class="muted small" id="rules"></p>
       <label class="small muted">Your name <input id="friend" placeholder="So your friend knows who added what" style="padding:.5rem;border:1px solid var(--line);border-radius:10px;width:100%"></label>
-      <p class="error" id="err"></p>
+      <p class="error" id="err" role="alert"></p>
     </section>
     <section class="panel"><h2>Shared cart</h2><div id="cart"></div></section>
     <section class="panel"><h2 id="menuTitle">Menu</h2><div id="menu"></div></section>
@@ -30,10 +30,21 @@
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     $("#friend").value = localStorage.getItem("twiggy_friend") || "";
 
+    let shown = "";
     async function load() {
-      const r = await fetch(`/api/group/${encodeURIComponent(code)}`);
-      const d = await r.json();
-      if (!r.ok) { $("#title").textContent = d.message || "Link not active"; return; }
+      const r = await fetch(`/api/group/${encodeURIComponent(code)}`).catch(() => null);
+      const d = await r?.json().catch(() => null);
+      if (!d) { $("#err").textContent = "Can't reach Twiggy right now. Trying again…"; return; }
+      if (!r.ok) {
+        $("#title").textContent = d.message || "This link is not active";
+        $("#rules").textContent = $("#cart").textContent = $("#menu").textContent = "";
+        clearInterval(timer);
+        return;
+      }
+      const key = JSON.stringify(d);
+      if (key === shown) return; // the poll must not steal keyboard focus
+      shown = key;
+      const focused = document.activeElement?.dataset?.add;
       $("#title").textContent = `Add to ${d.host}'s order`;
       const al = d.rules.allergens.length ? `, no ${d.rules.allergens.join(", ").replace(/_/g, " ")}` : "";
       $("#rules").textContent = `${d.city} · ${d.rules.diet} diet${al}. Dishes that break these rules can't be added. ${d.host} places the order.`;
@@ -47,7 +58,8 @@
       $("#menuTitle").textContent = `Menu · ${d.menu.restaurant.name}`;
       $("#menu").innerHTML = d.menu.dishes.filter((x) => x.allowed_for_you).map((x) =>
         `<div class="dish"><span class="dot ${x.veg_type}"></span><span>${esc(x.name)}<br><span class="small muted">₹${x.price} · spice ${x.spice_level}/5${x.allergens.length ? " · " + esc(x.allergens.join(", ")) : ""}</span></span>
-         <button class="ghost" data-add="${x.id}">Add</button></div>`).join("");
+         <button class="ghost" data-add="${x.id}" aria-label="Add ${esc(x.name)}">Add</button></div>`).join("");
+      if (focused) $(`[data-add="${focused}"]`)?.focus();
     }
 
     document.addEventListener("click", async (e) => {
@@ -56,16 +68,20 @@
       const name = $("#friend").value.trim();
       if (!name) { $("#err").textContent = "Enter your name first."; $("#friend").focus(); return; }
       localStorage.setItem("twiggy_friend", name);
+      if (b.disabled) return;
+      b.disabled = true;
       const r = await fetch(`/api/group/${encodeURIComponent(code)}/items`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dish_id: b.dataset.add, quantity: 1, friend_name: name }),
-      });
-      const d = await r.json();
-      $("#err").textContent = r.ok ? "" : d.message;
+      }).catch(() => null);
+      const d = await r?.json().catch(() => null);
+      $("#err").textContent = r?.ok ? "" : d?.message || "That didn't go through. Try again.";
+      b.disabled = false;
+      b.focus();
       load();
     });
+    const timer = setInterval(load, 10000);
     load();
-    setInterval(load, 10000);
   </script>
 </body>
 </html>
