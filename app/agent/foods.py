@@ -153,6 +153,10 @@ def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
             t = t.replace(m.group(0), " ; ")
         elif not denied:
             p.allergy_unclear = True
+    if _ALLERGY_HINT.search(whole) and found and not p.unchecked_allergy:  # "allergic to peanuts and cinnamon"
+        rest = re.search(rf"\b(?:{_ALLERGEN})(?:e?s)?\s+(?:and|or|aur)\s+([a-z]+)\s*(?:$|[.,;!?])", whole)
+        if rest and rest.group(1) not in dish_words and not re.fullmatch(_ALLERGEN, rest.group(1)):
+            p.unchecked_allergy = rest.group(1)
     p.allergens = normalize_allergens(found)
     m = _NO_ONION_GARLIC.search(t)
     if m:  # that is what the Jain-friendly label means

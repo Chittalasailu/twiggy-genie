@@ -10,14 +10,16 @@ When the LLM is slow, down or answers nonsense, read() raises LlmError and Genie
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from ..guardrails import normalize_allergens
 from ..text import stem, words
 from .llm import LlmError, LlmReply, parse_args, stream_chat
-from .parser import _DONT_CANCEL, _NUMBERS, Edit, Item, Parsed, catalog, parse
+from .parser import _DONT_CANCEL, _NUMBERS, Edit, Item, Parsed, _names_nothing, _target, catalog, parse
+from .rules import CATEGORY_QUERY
 from .turn import stricter
 
 _TEXT = {"type": "string"}
@@ -86,7 +88,8 @@ Intents:
 - change: change the cart: quantity_changes, remove, or a swap (swap_out = dish that goes; the new one goes in dishes, cuisine,
   kind, dish_diet or swap_style). "make it two" = set_to 2. "one more" = change_by 1. "one less" = change_by -1.
   "remove one idli" = change_by -1; "remove the idli" = remove. Leave dish out when the user says "it"; use "all" for every dish.
-- pick: chooses from the list Genie showed. option counts from 1, -1 is the last. "the cheapest one" = pick with cheapest.
+- pick: chooses from the list Genie showed. "the cheapest one" = pick with cheapest. option is the number in that list, from 1,
+  -1 for the last; also set it when the user asks about "the second one".
 - accept: agrees to what Genie offered, or to the order ("sounds great, go for it"). decline: no, wait, not now, let me think.
 - ask: asks a question, wonders "what if" or "should I", or puts a condition on a yes ("ok if it's under 200"). It never changes
   the cart: "what if I make it three?" = ask with what_if_quantity 3. topics = what it is about, max_total or max_minutes = the limit asked about, asked_ingredients = foods asked about,
@@ -110,7 +113,7 @@ _PLAIN = set("a an and the please pls i want get me order some make it more less
              "extra another both all each plate plates portion portions under below rs rupees veg spicy".split()
              ) | {word for number in _NUMBERS for word in number.split()}
 _NO = re.compile(r"(?:no|nope|nah|nahi|nahin|no thanks|not now|wait|stop|never ?mind|cancel)[\s.!]*")
-_CANCEL_WORD = re.compile(r"\bcancel|\bdon'?t (?:send|deliver)|\bcall (?:it )?off|\bmat bhej|\brok (?:do|lo)|\bradd\b")
+_CANCEL_WORD = re.compile(r"\bcan[cs](?:el|le)|\bscrap\b|\bdon'?t (?:send|deliver)|\bcall (?:\w+ ){0,3}off\b|\bmat bhej|\brok (?:do|lo)|\bradd\b")
 
 
 def worth_reading(p: Parsed) -> bool:
@@ -133,61 +136,92 @@ async def read(rules: Parsed, context: dict, history: list[dict], seconds: float
     form = parse_args(reply.tool_calls[0]["arguments"]) if reply.tool_calls else None
     if not form or form.get("intent") not in INTENTS:
         raise LlmError("the model did not say what the message means")
-    seen = words(" ".join([rules.text, json.dumps(context, ensure_ascii=False)]))
+    shown = " ".join([json.dumps(context, ensure_ascii=False), *(m["content"] for m in history[-4:])])
+    # A message in another script ("मसाला डोसा") can't be compared with the English menus.
+    seen = None if re.search(r"[\u0900-\u0dff]", rules.text) else words(f"{rules.text} {shown}")
     try:
         return to_parsed(form, rules, seen), reply
-    except (TypeError, ValueError, AttributeError) as exc:  # a field of the wrong type
+    except (TypeError, ValueError, AttributeError, OverflowError) as exc:  # a field of the wrong type
         raise LlmError(f"unusable reading: {exc}") from exc
 
 
-def to_parsed(form: dict, rules: Parsed, seen: set[str]) -> Parsed:
-    """The checked reading. `seen` holds the words of the message and of what is on screen."""
+def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
+    """The checked reading. `seen` holds the words of the message and of what is on screen, None if they can't be compared."""
     intent = form["intent"]
-    p = Parsed(text=rules.text, by_llm=True, city=rules.city, custom=rules.custom, scheduled=rules.scheduled,
-               limit_is_total=rules.limit_is_total)
     asking = intent in ("ask", "browse")
     if (rules.hypothetical or rules.asks_cancel) and not asking:
         raise LlmError(f"read as {intent}, but it is a question")
+    p = Parsed(text=rules.text, by_llm=True, city=rules.city, custom=rules.custom, scheduled=rules.scheduled,
+               limit_is_total=rules.limit_is_total, wants_order_change=rules.wants_order_change)
     _read_limits(p, form, rules, asking)
-    _read_food(p, form, seen, about_only=intent == "ask")
+    if intent != "limits_only":
+        _read_food(p, form, rules, seen)
     p.quantity = p.quantity or _positive(form.get("quantity"))
     p.max_total, p.max_each = _positive(form.get("max_total")), _positive(form.get("max_per_dish"))
     p.max_eta = _positive(form.get("max_minutes"))
     p.min_rating = float(form["min_rating"]) if form.get("min_rating") else None
-    p.spice, p.cheap, p.fast = form.get("spice"), bool(form.get("cheapest")), bool(form.get("fastest"))
-    p.elsewhere = bool(form.get("other_restaurant"))
+    p.spice = p.spice or (form["spice"] if form.get("spice") in ("hot", "mild") else None)
+    p.cheap, p.fast, p.elsewhere = bool(form.get("cheapest")), bool(form.get("fastest")), bool(form.get("other_restaurant"))
+    if intent in ("pick", "ask", "add", "order"):
+        option = _number(form.get("option"))
+        p.option = option if option in (-1, 1, 2, 3, 4, 5, 6) else None
 
     if intent in ("order", "add"):
         p.order_words = True
-        p.add_more = intent == "add" and p.names_food
+        p.add_more = intent == "add" and not p.off_menu
     elif intent == "change":
         _read_changes(p, form, rules, seen)
     elif intent == "pick":
-        p.option = form.get("option") if form.get("option") in (-1, 1, 2, 3, 4, 5, 6) else None
-        p.accepts = not p.option
+        p.picks, p.accepts = True, not p.option
         p.question = rules.question  # "which one is the cheapest?"
     elif intent == "accept":
         p.accepts = True
         p.qty_edit = Edit("set", p.quantity, None) if p.quantity else None
     elif intent == "ask":
-        p.question = True
-        p.asks = [_TOPIC[t] for t in form.get("topics") or [] if t in _TOPIC]
-        p.asked_allergens = _labelled(form.get("asked_ingredients") or [])
-        p.what_if = Edit("set", _positive(form.get("what_if_quantity")), None) if _positive(form.get("what_if_quantity")) else None
-        if (p.asked_allergens or p.what_if) and not p.asks:
-            p.asks = ["contents"] if p.asked_allergens else ["price"]
-        p.open_question = not p.asks
+        _read_question(p, form, rules)
     elif intent == "browse":
-        p.browse, p.wants_menu = True, not p.names_food
-    elif intent == "cancel_order" and _CANCEL_WORD.search(rules.text.lower()) and not (
-            rules.keep or _DONT_CANCEL.search(rules.text.lower())):
-        p.wants_cancel, p.cancel_which = True, _which_order(form.get("which_order"), rules)
-    p.deny = intent in ("decline", "cancel_order") and not p.wants_cancel
-    p.wants_track, p.wants_cart, p.wants_clear = intent == "track_order", intent == "show_cart", intent == "clear_cart"
+        p.browse, p.wants_menu = True, not (p.names_food or p.elsewhere)
+    elif intent == "limits_only":
+        p.limits_only = True
+    elif intent == "cancel_order" and not (rules.keep or _DONT_CANCEL.search(rules.text.lower())):
+        if _CANCEL_WORD.search(rules.text.lower()):
+            p.wants_cancel, p.cancel_which = True, _which_order(form.get("which_order"), rules)
+        else:
+            p.asks_cancel = True  # not sure enough to cancel: Genie names the order and says how
+    p.whole_cart = intent in ("change", "limits_only") and not (p.is_edit or p.names_food)
+    p.deny = intent == "decline"
+    p.wants_track, p.wants_cart, p.wants_clear = intent == "track_order", intent == "show_cart", p.wants_clear or intent == "clear_cart"
     p.wants_usual, p.wants_last_order = intent == "usual", intent == "repeat_last_order"
     p.wants_address_change = intent == "change_address"
     p.keep = rules.keep and not (p.is_edit or p.has_request or p.states_limits or asking)
     return p
+
+
+# ---- values as the LLM sends them: one value instead of a list, nulls, numbers as text
+
+def _list(value: Any) -> list:
+    return [v for v in (value if isinstance(value, list) else [value]) if v not in (None, "")]
+
+
+def _number(n: Any) -> Optional[int]:
+    return None if n is None or n == "" else max(-10**6, min(int(float(n)), 10**6))
+
+
+def _positive(n: Any) -> Optional[int]:
+    n = _number(n)
+    return n if n and n > 0 else None
+
+
+# Hindi words for what the menus have in English
+_HINDI = {"murgh": "chicken", "murg": "chicken", "machli": "fish", "machhli": "fish", "anda": "egg", "gosht": "mutton", "chawal": "rice"}
+
+
+def _mentioned(name: str, seen: Optional[set[str]]) -> bool:
+    """Every word is in the message or on screen, allowing for spelling ("kadhai paneer" is Kadai Paneer)."""
+    if seen is None:
+        return True
+    known = seen | {stem(english) for hindi, english in _HINDI.items() if stem(hindi) in seen}
+    return all(w in known or difflib.get_close_matches(w, known, 1, 0.75) for w in words(name))
 
 
 def _labelled(foods: list) -> list[str]:
@@ -201,82 +235,116 @@ def _labelled(foods: list) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _positive(n) -> Optional[int]:
-    return int(n) if n and int(n) > 0 else None
-
-
 def _read_limits(p: Parsed, form: dict, rules: Parsed, asking: bool) -> None:
-    """Allergies and diet: everything either reader found. A question about a food ("is there milk in it?") is no allergy."""
-    said = [str(f) for f in form.get("allergies") or [] if f] if not asking else []
-    found = parse("allergic to " + " and ".join(said)) if said else Parsed(text="")
-    avoid = [str(f).lower() for f in form.get("avoid") or [] if f] if not asking else []
-    mine = parse(f"i am {form['my_diet']}") if form.get("my_diet") and not asking else Parsed(text="")
-    p.allergens = sorted({*rules.allergens, *found.allergens, *mine.allergens, *_labelled(avoid)})
-    p.avoid_always = list(dict.fromkeys([*rules.avoid_always, *found.avoid_always]))
-    p.unchecked_allergy = rules.unchecked_allergy or found.unchecked_allergy
-    by_stem = catalog().by_stem
-    p.avoid = [w for f in avoid for w in [" ".join(by_stem[stem(x)] for x in f.split() if stem(x) in by_stem)]
-               if w and w not in p.avoid_always]
-    p.diet = stricter(rules.diet, mine.diet) if rules.diet or mine.diet else None
-    p.request_diet = form.get("dish_diet") or ("jain" if rules.no_onion_garlic else None)
+    """Allergies and diet: everything either reader found. The LLM only names the foods; what they mean is looked up by
+    the same code that reads "allergic to ..." and "no ..."."""
+    asked = _labelled(_list(form.get("asked_ingredients")))  # "is there milk in it?" is no allergy
+    allergies = [f for f in _list(form.get("allergies")) if not (_labelled([f]) and set(_labelled([f])) <= set(asked))]
+    avoid = [str(f).lower() for f in _list(form.get("avoid"))]
+    foods = [parse(f"allergic to {f}") for f in allergies]
+    unwanted = [parse("no " + " or ".join(avoid))] if avoid else []
+    mine = [parse(f"i am {form['my_diet']}")] if form.get("my_diet") else []
+    dish = [parse(f"{form['dish_diet']} food")] if form.get("dish_diet") else []
+
+    p.allergens = sorted({a for q in [rules, *foods, *unwanted, *mine, *dish] for a in q.allergens})
+    p.avoid_always = list(dict.fromkeys(f for q in [rules, *foods] for f in q.avoid_always))
+    p.unchecked_allergy = " or ".join(dict.fromkeys(q.unchecked_allergy for q in [rules, *foods] if q.unchecked_allergy)) or None
+    p.avoid = [f for q in unwanted for f in q.avoid if f not in p.avoid_always]
+    diets = [q.diet for q in [rules, *mine] if q.diet]
+    p.diet = stricter(*diets) if diets else None
+    diets = [d for q in [*unwanted, *dish] for d in (q.diet, q.request_diet) if d] + (["jain"] if rules.no_onion_garlic else [])
+    p.request_diet = stricter(*diets) if diets else None
     known = p.allergens or p.avoid_always or p.unchecked_allergy
-    p.allergy_unclear = not known and bool(form.get("allergy_food_unknown") or (rules.allergy_unclear and not (asking and rules.question)))
+    guessed = rules.allergy_unclear and not any(words(str(f)) & words(rules.text) for f in allergies)  # "I'm allergic btw": ask
+    unclear = form.get("allergy_food_unknown") or (rules.allergy_unclear and not (asking and rules.question))
+    p.allergy_unclear = bool(unclear and (guessed or not known))
 
 
-def _read_food(p: Parsed, form: dict, seen: set[str], about_only: bool) -> None:
-    menu, items = catalog(), []
-    for d in form.get("dishes") or []:
-        name = str(d.get("dish") or "").lower()
+def _read_food(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -> None:
+    items = []
+    dishes = [d if isinstance(d, dict) else {"dish": d} for d in _list(form.get("dishes"))]
+    dishes = [d for d in dishes if str(d.get("dish") or "").strip()]
+    for d in dishes:
+        name = str(d["dish"]).lower().strip()
+        stated = re.match(r"(\d+)\s+(?=[a-z])", name)
+        quantity = _positive(d.get("quantity")) or (int(stated.group(1)) if stated else None)
+        name = name[stated.end():] if stated else name
         q = parse(name)
-        dish = q.dish_query or (q.items[0].dish if q.items else None)
-        if dish:
-            if not words(dish) <= seen:
+        named = [i.dish for i in q.items] or ([q.dish_query] if q.dish_query else [])
+        for dish in named:
+            if not _mentioned(dish, seen):
                 raise LlmError(f"the reading names a dish nobody mentioned: {dish}")
-            if q.request_diet == "veg" and any(words(f"veg {dish}") <= known for known in menu.dishes):
-                dish = f"veg {dish}"
-            items.append(Item(_positive(d.get("quantity")) or q.quantity, dish))
-        elif q.cuisine or q.category:
-            p.cuisine, p.category = p.cuisine or q.cuisine, p.category or q.category
-            p.quantity = p.quantity or _positive(d.get("quantity"))
-        elif not about_only and (q.off_menu or words(name) <= seen) and not re.search(r"\b(?:food|something|anything|meal|dish)\b", name):
+            items.append(Item(quantity, f"veg {dish}" if q.request_diet == "veg" and not dish.startswith("veg ") else dish))
+        if q.diet and not p.request_diet:
+            p.request_diet = q.diet  # "a jain thali"
+        if not named and q.category and len(dishes) > 1:
+            items.append(Item(quantity, CATEGORY_QUERY[q.category]))
+        elif not named and (q.cuisine or q.category):
+            p.cuisine, p.category, p.quantity = p.cuisine or q.cuisine, p.category or q.category, p.quantity or quantity
+        elif not named and not re.search(r"\b(?:food|something|anything|meal|dish|it|one|this|that)\b", name):
+            if not (q.off_menu or _mentioned(name, seen)):
+                raise LlmError(f"the reading names a dish nobody mentioned: {name}")
             p.off_menu += q.off_menu or [name]
-        if q.spice and not p.spice:
-            p.spice = q.spice
+        p.spice = p.spice or q.spice
     if len(items) == 1:
-        p.quantity, p.dish_query = items[0].quantity, items[0].dish
+        p.quantity, p.dish_query = items[0]
         if p.dish_query.startswith("veg "):  # one dish: any vegetarian version of it will do
             p.dish_query, p.request_diet = p.dish_query[4:], p.request_diet or "veg"
+        elif rules.dish_query == p.dish_query and not words(p.dish_query) & {"chicken", "mutton", "fish", "egg", "prawn"}:
+            p.request_diet = p.request_diet or rules.request_diet
     elif items:
         p.items = items
-    p.cuisine = form.get("cuisine") or p.cuisine
-    p.category = form.get("kind") or p.category
-    if form.get("restaurant") and words(str(form["restaurant"])) <= seen:
+    else:  # a named dish says enough
+        cuisines = FORM["function"]["parameters"]["properties"]["cuisine"]["enum"]
+        p.cuisine = form["cuisine"] if form.get("cuisine") in cuisines else p.cuisine
+        p.category = form["kind"] if form.get("kind") in CATEGORY_QUERY else p.category
+    if form.get("restaurant") and _mentioned(str(form["restaurant"]), seen):
         p.restaurant_query = str(form["restaurant"]).lower()
     if form.get("not_restaurant"):
         p.avoid_restaurant = str(form["not_restaurant"]).lower()
 
 
-def _dish(name: Optional[str], seen: set[str]) -> Optional[str]:
-    """The menu words in a dish the message or the cart mentions, "*" for all, None for "it"."""
-    if str(name or "").lower().strip() in ("all", "everything", "both"):
+def _read_question(p: Parsed, form: dict, rules: Parsed) -> None:
+    p.question, p.asks_cancel = True, rules.asks_cancel
+    p.asks = [_TOPIC[t] for t in _list(form.get("topics")) if t in _TOPIC]
+    p.asked_allergens = _labelled(_list(form.get("asked_ingredients")))
+    n = _positive(form.get("what_if_quantity"))
+    p.what_if = Edit("set", n, None) if n else None
+    if p.asked_allergens and "contents" not in p.asks:
+        p.asks.append("contents")
+    if (p.what_if or p.max_total or p.max_each) and "price" not in p.asks:
+        p.asks.append("price")
+    if p.max_eta and "eta" not in p.asks:
+        p.asks.append("eta")
+    p.open_question = not (p.asks or p.asks_cancel or p.off_menu or p.restaurant_query)
+
+
+def _dish(name: Any, seen: Optional[set[str]]) -> Optional[str]:
+    """The dish of a cart change in menu words, "*" for all, None for "it". One the menus don't have stays as said, so
+    Genie answers that it isn't in the cart."""
+    said = str(name or "").lower().strip()
+    if said in ("all", "everything", "both", "the lot"):
         return "*"
-    by_stem = catalog().by_stem
-    found = [by_stem[stem(w)] for w in re.findall(r"[a-z]+", str(name or "").lower()) if stem(w) in by_stem]
-    if found and not words(" ".join(found)) <= seen:
+    if _names_nothing(said):
+        return None
+    target = _target(said, catalog()) or re.sub(r"^(?:the|my)\s+", "", said)
+    if not _mentioned(target, seen):
         raise LlmError(f"the reading names a dish nobody mentioned: {name}")
-    return " ".join(dict.fromkeys(found)) or None
+    return target
 
 
-def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: set[str]) -> None:
+def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -> None:
     edits = []
-    for c in form.get("quantity_changes") or []:
-        target = _dish(c.get("dish"), seen)
-        if c.get("set_to") is not None:
-            edits.append(Edit("set", max(0, int(c["set_to"])), target))
-        elif c.get("change_by"):
-            edits.append(Edit("add", int(c["change_by"]), target))
-    removed = [_dish(r, seen) or "it" for r in form.get("remove") or []]
-    if rules.keep and not rules.is_edit:  # "don't remove it": whatever the LLM made of it, nothing goes
+    for c in _list(form.get("quantity_changes")):
+        target, to, by = _dish(c.get("dish"), seen), _number(c.get("set_to")), _number(c.get("change_by"))
+        if to is not None:
+            edits.append(Edit("set", max(0, to), target))
+        elif by:
+            edits.append(Edit("add", by, target))
+    removed = [_dish(r, seen) or "it" for r in _list(form.get("remove"))]
+    goes = _dish(form.get("swap_out"), seen) if form.get("swap_out") else None
+    keep = rules.keep and not rules.is_edit
+    if keep:  # "don't remove it": whatever the LLM made of it, nothing goes
         edits, removed = [e for e in edits if e.op == "add" and e.n > 0], []
     if "*" in removed:
         p.wants_clear, removed = True, []
@@ -285,19 +353,20 @@ def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: set[str]) -> None:
     style = form.get("swap_style")
     p.less_spicy, p.more_spicy, p.cheaper = style == "less_spicy", style == "more_spicy", style == "cheaper"
     p.spice = {"less_spicy": "mild", "more_spicy": "hot"}.get(style, p.spice)
-    target = _dish(form.get("swap_out"), seen)
-    p.swap = bool(form.get("swap_out") or style == "different") and not (rules.keep and not rules.is_edit)
-    p.swap_target = target if target != "*" else None
+    if goes == "*" and p.names_food and not keep:  # "trade the lot for lemon rice"
+        p.new_cart = p.order_words = True
+        return
+    p.swap = bool(form.get("swap_out") or style == "different" or (p.cheaper and p.names_food)) and not keep
+    p.swap_target = None if goes == "*" else goes
     p.add_more = p.names_food and not p.swap and not (p.less_spicy or p.more_spicy or p.cheaper)
 
 
-def _which_order(said: Optional[str], rules: Parsed) -> Optional[str]:
+def _which_order(said: Any, rules: Parsed) -> Optional[str]:
     """Which placed order to cancel. More than one only when the rule parser reads it that way too."""
     said = str(said or "").lower()
     if said == "all" or rules.cancel_which in ("all", "part") or (rules.cancel_which or "").isdigit():
         return rules.cancel_which
     if said in ("first", "second", "third", "last"):
         return said
-    by_stem = catalog().by_stem
-    dish = " ".join(by_stem[stem(w)] for w in re.findall(r"[a-z]+", said) if stem(w) in by_stem)
+    dish = _target(said, catalog())
     return dish if dish and words(dish) <= words(rules.text) else None

@@ -36,12 +36,17 @@ class LlmTimeout(LlmError):
         self.limit = limit
 
 
+class LlmBusy(LlmTimeout):
+    """HTTP 503, "high demand": comes back at once and is usually over in seconds, so it is worth a second try."""
+
+
 # Model fallback plus a circuit breaker per model. Models are tried in order (LLM_MODEL, then
 # LLM_FALLBACK_MODELS). A model that fails (overloaded, rate-limited, unknown) is skipped for
 # LLM_COOLDOWN_SECONDS, or for LLM_TIMEOUT_COOLDOWN_SECONDS or less if it only timed out, so one bad model costs
 # one slow call, not one per message. When every model is paused or failing, LlmError reaches Genie, which goes on
 # with the rule parser and the rules planner.
 _paused_until: dict[str, float] = {}
+BUSY_WAIT_SECONDS = 0.5
 MIN_ATTEMPT_SECONDS = 1.0  # with less time left than this, don't start another model
 
 
@@ -103,7 +108,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
     if not available:
         raise LlmError(f"LLM paused for {llm_paused_for():.0f}s after recent failures of every model")
     errors = []
-    for model in available:
+    for model in available:  # grows by a model that was only busy: one more try, after the others
         left = None if deadline is None else deadline - time.monotonic()
         if left is not None and left < MIN_ATTEMPT_SECONDS:
             errors.append("time limit for this message reached")
@@ -125,6 +130,9 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
         except LlmError as exc:
             _trip(model, exc)
             errors.append(f"{model}: {exc}")
+            if isinstance(exc, LlmBusy) and available.count(model) == 1:
+                available.append(model)
+                await asyncio.sleep(BUSY_WAIT_SECONDS)
             if streamed["any"]:
                 break  # text already reached the user; a second model would repeat it
     raise LlmError("; ".join(errors)[:600])
@@ -155,6 +163,8 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
                         await r.aread()
                         body.pop("stream_options")  # some providers reject it
                         continue
+                    if r.status_code == 503:
+                        raise LlmBusy(f"HTTP 503: {_error_text(await r.aread())}", 5)
                     if r.status_code >= 400:
                         raise LlmError(f"HTTP {r.status_code}: {_error_text(await r.aread())}")
                     async for line in _sse_lines(r):

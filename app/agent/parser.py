@@ -77,7 +77,7 @@ _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+
 _POLITE_REQUEST = re.compile(r"^(?:please )?(?:can|could|would|will) (?:you|we)\b|^(?:can|could|may) i (?:get|have|order)\b")
 _OPTION = re.compile(r"\b(?:the )?(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|place|restaurant|dish)\b"
                      r"|^(?:the )?(first|1st|second|2nd|third|3rd|last)$|\b(?:option|number)\s+([1-5])\b")
-_REMOVE = r"(?:remove|drop|delete|take (?:out|off)|get rid of)"
+_REMOVE = r"(?:remove|drop|delete|take (?:out|off)|get rid of|scratch(?! (?:that|it|this)\b))"
 _THIS = r"(?:it|this|that|these|they|the food|my order|the order|the \w+(?: \w+)?)"
 
 
@@ -115,6 +115,10 @@ class Parsed:
     question: bool = False
     # only from the LLM's reading (reader.py)
     by_llm: bool = False
+    picks: bool = False  # chooses from the list Genie showed
+    limits_only: bool = False  # "I can't handle heat": holds for the chat, asks for nothing
+    whole_cart: bool = False  # "make the lot veg"
+    new_cart: bool = False  # "trade everything for lemon rice"
     accepts: bool = False  # agrees to an offer in other words than yes; never enough to place an order
     open_question: bool = False  # a question that is not about price, time, spice, ingredients, rating or address
     wants_address_change: bool = False
@@ -177,6 +181,8 @@ class Parsed:
     @property
     def diet_only(self) -> bool:
         """"veg only please" is about everything in the cart; "veg biryani" and "make the veg one 2" are about one dish."""
+        if self.by_llm:
+            return bool(self.request_diet) and self.whole_cart
         said = set(re.findall(r"[a-z]+", self.text.lower()))
         return bool(self.request_diet) and said <= {"veg", "vegetarian", "jain", "pure", "only", "just", "strictly", "all",
                                                     "everything", "food", "make", "it", "please", "pls", "ok", "okay", "no", "yes"}
@@ -188,7 +194,7 @@ class Parsed:
     @property
     def has_request(self) -> bool:
         """Specific enough to act on. An allergy or diet alone is a statement, "jain food" is a request."""
-        return bool(self.names_food or self.spice or self.max_total or self.max_each or self.max_eta or self.min_rating
+        return not self.limits_only and bool(self.names_food or self.spice or self.max_total or self.max_each or self.max_eta or self.min_rating
                     or self.wants_usual or self.wants_last_order or self.off_menu or self.fast or self.cheap
                     or (self.states_limits and self.order_words))
 
@@ -201,7 +207,7 @@ class Parsed:
     def summary(self) -> dict:
         """What was understood, for the LLM's context."""
         skip = {"text", "affirm", "deny", "greeting", "thanks", "order_words", "question", "qty_edits", "by_llm", "accepts",
-                "open_question"}
+                "open_question", "picks", "limits_only", "whole_cart", "new_cart"}
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name not in skip and getattr(self, f.name) not in (None, [], False)}
 
@@ -352,6 +358,7 @@ def _read_intent(p: Parsed, t: str) -> None:
     if p.wants_cancel and re.search(r"^(?:(?:ok|okay|so|and|but|wait|hmm)[ ,]+)*(?:how|what|will|when|why|is|do|does|can i|could i|may i|should i)\b"
                                     r"|\bif i cancel\b", s):
         p.wants_cancel, p.asks_cancel = False, True
+    p.asks_cancel = p.asks_cancel or bool(re.search(r"\bif i cancel\b[\s?.!]*$", s))
     p.wants_order_change = bool(re.search(r"\b(?:change|edit|modify|update|swap|replace)\s+(?:my |the |that |this )(?:last |placed )?order\b", s))
     p.hypothetical = bool(re.search(r"\b(?:what|how much)\b[^.]*\bif (?:i|we|you)\b|^if (?:i|we)\b.*\bhow much\b"
                                     r"|^should (?:i|we)\b", s))
@@ -518,6 +525,8 @@ _PRONOUNS = {"it", "that", "this", "them", "these", "those", "quantity", "qty", 
 def _target(phrase: Optional[str], menu: Catalog) -> Optional[str]:
     """The dish words in "the paneer thing", or None for "it"."""
     found = [menu.by_stem[stem(w)] for w in re.findall(r"[a-z]+", phrase or "") if stem(w) in menu.by_stem]
+    if found and re.search(r"(?<!non )\bveg\b", phrase) and any(words("veg " + " ".join(found)) <= d for d in menu.dishes):
+        found.insert(0, "veg")  # not the chicken biryani
     return " ".join(dict.fromkeys(found)) or None
 
 
@@ -556,7 +565,7 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
 
     # ---- quantity
     s = t.strip(" ;")
-    m = re.search(rf"\b(?:make|change|set|update|keep)\s+((?:the |my )?[a-z][a-z ]*?)\s+(?:to |into |as |for )?{_N}\b", t)
+    m = re.search(rf"\b(?:make|change|set|update|keep|bump)\s+((?:the |my )?[a-z][a-z ]*?)\s+(?:up |down )?(?:to |into |as |for )?{_N}\b", t)
     if m and (_names_nothing(m.group(1)) or m.group(1).strip() in ("both", "all") or _target(m.group(1), menu)):
         after = t[m.end():]
         every = m.group(1).strip() in ("both", "all") or bool(re.match(r"\s*(?:of )?each\b", after))
@@ -574,6 +583,7 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
                              r"chahiye|[;\s])*", s)
         kar_do = re.search(rf"\b(?:isko |iska |usko |ise )?(?:(do)|{_N})\s+kar\s*(?:do|dena|de)\b", t)
         more = re.search(rf"\b(?:add |get |give me |aur )?(?:(?:{_N}|(do)|a few)\s+(?:more|extra|aur)|(another))\b{dish}", t)
+        fewer = re.search(rf"(?:^|;)\s*(?:{_N}|do)\s+([a-z ]+?)\s+kam\s+(?:kar\s*(?:do|dena)?|karo)\b", t)
         less = re.search(rf"\b{_N}\s+less\b|\b(?:reduce|decrease|lower)\b[a-z ]*?\bby\s+{_N}\b|\bremove\s+{_N}\b{dish}", t)
         up = re.search(rf"\bincrease\b[a-z ]*?\bby\s+{_N}\b|\badd one\s*(?=$|;)", t)
         double = re.search(rf"\b(?:double|twice)\b(?:\s+(?:it|that|this|the order|the quantity|everything))?{dish}", t)
@@ -583,6 +593,9 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
         elif kar_do:
             p.qty_edit = Edit("set", 2 if kar_do.group(1) else _num(kar_do.group(2)), _target(t[:kar_do.start()], menu))
             t = " "
+        elif fewer:  # "ek idli kam kar do"
+            p.qty_edit = Edit("add", -(_num(fewer.group(1)) if fewer.group(1) else 2), _target(fewer.group(2), menu))
+            cut(fewer)
         elif less:
             n = _num(next(g for g in less.groups()[:3] if g))
             p.qty_edit = Edit("add", -n, _target(less.group(4), menu))
@@ -628,13 +641,14 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
     # ---- swap: what goes out is cut, what comes in stays for _read_dishes
     if not p.wants_address_change:
         out = r"((?:the |my |that |this )?[a-z][a-z ]*?)"
-        m = re.search(rf"\b(?:swap|replace|change|switch|exchange)\s+(?:{out}\s+)?(?:for|with|to|into)\b", t) \
+        m = re.search(rf"\b(?:swap|replace|change|switch|exchange)\s+(?:{out}\s+)?(?:out\s+)?(?:for|with|to|into)\b", t) \
             or re.search(rf"\binstead of\s+{out}(?=\s*(?:[,.;?!]|$))", t) \
             or re.search(r"\b(isko|usko)\b(?=.*\bbadal d)", t)
         if m:
             p.swap = True
-            if m.group(1) and not _names_nothing(m.group(1)) and m.group(1) not in ("isko", "usko"):
-                p.swap_target = _target(m.group(1), menu) or m.group(1).strip()
+            goes = re.sub(r"\s+out$", "", m.group(1) or "")
+            if goes and not _names_nothing(goes) and goes not in ("isko", "usko"):
+                p.swap_target = _target(goes, menu) or goes.strip()
             cut(m)
         elif re.search(r"\b(?:ye|yeh|woh?) nahin?\b|\bnot (?:this|that)(?: one)?\s*[,.]|\b(instead|i mean[t]?|rather|something (?:else|different)|(?:swap|replace) (?:it|that|this)|"
                        r"make (?:it|that) an?)\b", t):
@@ -675,7 +689,7 @@ def _read_dishes(p: Parsed, t: str, menu: Catalog) -> None:
             continue
         either = re.split(r"\bor\b", part)[0]
         dish = _target(either, menu) or dish
-        if not p.request_diet and re.search(r"(?<!non )(?<!non-)\bveg\b", either) and any(words(f"veg {dish}") <= d for d in menu.dishes):
+        if not p.request_diet and re.search(r"(?<!non )(?<!non-)\bveg\b", either) and not dish.startswith("veg "):
             dish = f"veg {dish}"
         found.append(Item(_quantity_in(part, menu), dish))
     if not found:

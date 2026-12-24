@@ -26,7 +26,8 @@ def new_state() -> dict:
         # allergens, diet and avoid_always hold for the whole chat; the rest belongs to the latest request
         "constraints": {"allergens": [], "diet": None, "avoid_always": [], "request_diet": None, "avoid": [],
                         "max_total": None, "max_each": None, "max_eta": None, "min_rating": None, "spice": None,
-                        "avoid_restaurant": None, "limit_from": 0},
+                        "avoid_restaurant": None, "limit_from": 0,
+                        "standing": {}},  # a budget, time or spice level given for the whole chat
         "pending": None,  # the preview waiting for a yes
         "offer": None,  # dishes Genie proposed, added on a yes
         "options": [],  # the last list shown, for "the second one"
@@ -70,6 +71,7 @@ class Turn:
         self.input_tokens = 0
         self.output_tokens = 0
         self.cost_usd = 0.0
+        self.with_answer: Optional[Parsed] = None  # the LLM's reading of the answer to "which allergy?" with the request before it
         self.llm_planned = False  # the LLM used the Twiggy tools in this turn
         self.llm_models: list[str] = []  # models that answered this turn, in order
         self.llm_errors: list[str] = []  # models that failed this turn, with the provider's error

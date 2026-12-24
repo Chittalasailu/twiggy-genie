@@ -199,4 +199,23 @@ def test_a_timeout_pauses_a_model_for_less_time_than_an_error(monkeypatch):
     with pytest.raises(llm.LlmError, match="ReadTimeout.*503"):
         _call()
     assert 25 < llm._model_paused_for("slow") <= 30
-    assert 110 < llm._model_paused_for("overloaded") <= 120
+    assert 5 < llm._model_paused_for("overloaded") <= 10
+
+
+def test_a_busy_model_gets_a_second_try(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "LLM_MODEL", "busy")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", [])
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503, json={"error": {"status": "UNAVAILABLE", "message": "high demand"}})
+        return httpx.Response(200, text='data: {"choices": [{"delta": {"content": "hello"}}]}\n\ndata: [DONE]\n\n')
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    assert _call().content == "hello" and len(calls) == 2

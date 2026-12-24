@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from .. import config
 from ..db import session_scope
-from ..guardrails import check_dish, diet_label
+from ..guardrails import check_dish, diet_allows, diet_label
 from ..models import Dish, Restaurant
 from ..text import words
 from .parser import Edit, Item, Parsed, catalog
@@ -44,6 +44,19 @@ def base_name(name: str) -> str:
 def is_dish(d: dict, query: str) -> bool:
     """Every word counts: "paneer butter masala" is not a butter chicken."""
     return words(query) <= words(d["name"])
+
+
+def as_option(d: dict) -> dict:
+    """What the chat remembers of a dish it listed."""
+    return {"dish_id": d["id"], "name": d["name"], "restaurant": d["_r_name"],
+            **{k: d[k] for k in ("eta_minutes", "veg_type", "jain_friendly")}}
+
+
+def narrowed(options: list[dict], p: Parsed) -> list[dict]:
+    """The listed dishes that fit how the user describes their pick."""
+    return [o for o in options if (not p.dish_query or is_dish(o, p.dish_query))
+            and (not p.restaurant_query or words(p.restaurant_query) <= words(o["restaurant"]))
+            and (not p.request_diet or diet_allows(p.request_diet, o["veg_type"], o["jain_friendly"]))]
 
 
 def allowed(turn: Turn, d: dict) -> bool:
@@ -215,7 +228,7 @@ async def refuse_with_alternatives(turn: Turn, conflict: dict) -> None:
         await turn.say(msg + " I couldn't find a safe alternative nearby either. Want to try a different cuisine?")
         return
     turn.offer((best[0], qty))
-    turn.state["options"] = [{"dish_id": d["id"], "name": d["name"], "restaurant": d["_r_name"]} for d in best]
+    turn.state["options"] = [as_option(d) for d in best]
     lines = "\n".join(f"• {d['name']} from {d['_r_name']}: ₹{d['price']}, {d['eta_minutes']} min, rated {d['rating']}"
                       for d in best)
     await turn.say(f"{msg} Safe options instead:\n{lines}\nShould I add the {best[0]['name']}?")
@@ -643,9 +656,12 @@ async def swap(turn: Turn, removed: Sequence[dict] = ()) -> None:
         if not options:
             await offer_swap_elsewhere(turn, cart, line, [d for d in dishes if is_dish(d, p.dish_query)], qty)
             return
-    elif p.cheaper:
+    if p.cheaper:
         options = [d for d in options if d["price"] < line["unit_price"]]
-    elif not (p.less_spicy or p.more_spicy):  # "something else"
+        if p.dish_query and not options:  # "find me a cheaper biryani"
+            await offer_swap_elsewhere(turn, cart, line, [], qty)
+            return
+    elif not p.dish_query and not (p.less_spicy or p.more_spicy):  # "something else"
         names = {base_name(i["name"]) for i in [line, *cart["items"]]}
         options = [d for d in options if base_name(d["name"]) not in names]
     if p.less_spicy or turn.p.spice == "mild":
@@ -674,10 +690,12 @@ async def offer_swap_elsewhere(turn: Turn, cart: dict, line: dict, unsuitable: l
     p = turn.p
     blocked = next((d for d in unsuitable if not allowed(turn, d)), None)
     why = ("" if p.elsewhere else f"{why_blocked(turn, blocked)}. " if blocked else
+           f"{cart['restaurant_name']} doesn't sell a cheaper {p.dish_query}. " if p.cheaper else
            f"{cart['restaurant_name']} doesn't sell {p.dish_query}" + (" within your limits. " if unsuitable else ". "))
     conflict = find_conflict(turn, p.dish_query)
     dishes, exact = ([], True) if conflict else await search(turn, {"query": p.dish_query, "limit": 8, **limits(turn, qty)})
-    options = [d for d in dishes if exact and d["_r_id"] != cart["restaurant_id"] and fits(turn, d, qty)]
+    options = [d for d in dishes if exact and d["_r_id"] != cart["restaurant_id"] and fits(turn, d, qty)
+               and not (p.cheaper and d["price"] >= line["unit_price"])]
     if not options:
         turn.outcome = "alternative"
         await turn.say(f"{why or 'No other restaurant near you has it. '}{line['name']} stays in your cart.")
@@ -709,7 +727,7 @@ async def add_more(turn: Turn) -> None:
             named = [d for d in dishes if is_dish(d, item.dish)]
         options = [d for d in named if fits(turn, d, qty)]
         if not item.dish:
-            options = [d for d in options if d["id"] not in {i["dish_id"] for i in cart["items"]}]
+            options = [d for d in options if base_name(d["name"]) not in {base_name(i["name"]) for i in cart["items"]}]
         if options:
             await add_dish(turn, max(options, key=lambda d: score(turn, d)), qty)
             continue
@@ -820,9 +838,10 @@ async def browse(turn: Turn) -> None:
         title = f"On {menu['restaurant']['name']}'s menu for you"
     else:
         args = search_args(turn, 1)
-        dishes, exact = await search(turn, {**args, "sort_by": args["sort_by"] or ("rating" if p.recommend else None), "limit": 5})
-        if not exact:
-            dishes = []
+        picky = turn.c["avoid"] or turn.c["avoid_always"]  # the search doesn't know these: ask for more, then sort them out here
+        dishes, exact = await search(turn, {**args, "sort_by": args["sort_by"] or ("rating" if p.recommend else None),
+                                            "limit": 15 if picky else 5})
+        dishes = [d for d in dishes if allowed(turn, d)] if exact else []
         title = f"Near you in {turn.user['city']}"
     best: dict[str, dict] = {}
     for d in dishes if p.restaurant_query or p.wants_menu else sorted(dishes, key=lambda d: -score(turn, d)):
@@ -831,7 +850,7 @@ async def browse(turn: Turn) -> None:
     if not shown:
         await turn.say(f"No, I couldn't find {p.dish_query or 'anything that fits'} near you in {turn.user['city']}.")
         return
-    turn.state["options"] = [{"dish_id": d["id"], "name": d["name"], "restaurant": d["_r_name"]} for d in shown]
+    turn.state["options"] = [as_option(d) for d in shown]
     lines = "\n".join(f"• {d['name']}" + ("" if p.restaurant_query or p.wants_menu else f" from {d['_r_name']} (rated {d['_r_rating']})")
                       + f": ₹{d['price']}, {d['eta_minutes']} min, spice {d['spice_level']}/5" for d in shown)
     await turn.say(f"{title}:\n{lines}\nTell me which one to add, for example \"the first one\".")

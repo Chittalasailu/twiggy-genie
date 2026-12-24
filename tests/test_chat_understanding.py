@@ -133,3 +133,18 @@ def test_a_dish_the_user_ruled_out_is_not_added(base_url, make_user, text):
     outs, events, _ = chat(base_url, make_user()["token"], [text])
     items = [i for e in events if e["type"] == "preview" for i in e["preview"]["items"]]
     assert items and all("Paneer" not in i["name"] for i in items)
+
+
+@pytest.mark.parametrize("message, edit", [
+    ("ek idli kam kar do", ("add", -1, "idli")), ("do dosa kam karo", ("add", -2, "dosa")), ("bump that up to three please", ("set", 3, None)),
+    ("bump the dosas up to four", ("set", 4, "dosa")),
+])
+def test_more_ways_to_change_a_quantity(message, edit):
+    assert tuple(parse(message).qty_edit) == edit
+
+
+def test_swap_out_scratch_and_what_if_i_cancel():
+    assert parse("swap that out for a veggie one").swap and parse("swap that out for a veggie one").swap_target is None
+    assert parse("swap the dosa out for idli").swap_target == "dosa"
+    assert parse("actually scratch the idli").remove_targets == ["idli"] and not parse("scratch that").remove_targets
+    assert parse("what happens if I cancel?").asks_cancel and not parse("what happens if I cancel?").wants_cancel
