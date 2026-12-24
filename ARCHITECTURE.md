@@ -28,9 +28,9 @@ flowchart LR
     S --> DB
 ```
 
-Everything that changes state goes through `commerce.py`, whichever door it came in by. The REST API, the MCP
-tools and Genie therefore share one set of rules, and Genie has no private shortcut: it is an MCP client of its
-own server, using the signed-in user's token, exactly like an outside assistant.
+Every cart and order change goes through `commerce.py`, whichever door it came in by. The REST API, the MCP tools and
+Genie therefore share one set of rules. Genie changes carts and orders only as an MCP client of its own server, with the
+signed-in user's token, exactly like an outside assistant; it reads the database directly only for its own checks.
 
 It is one deployable process on purpose: one URL serves the MCP endpoint, the app and the eval contract, and there
 is no inter-service auth to get wrong. The pieces are separate modules and could be split later.
@@ -40,12 +40,12 @@ is no inter-service auth to get wrong. The pieces are separate modules and could
 ```mermaid
 erDiagram
     users ||--o{ auth_tokens : has
-    users ||--|| carts : owns
+    users ||--o| carts : owns
     carts ||--o{ cart_items : holds
     users ||--o{ confirmations : previews
     users ||--o{ orders : places
     orders ||--o{ order_events : timeline
-    orders ||--|| confirmations : "placed with"
+    orders |o--|| confirmations : "placed with"
     restaurants ||--o{ dishes : serves
     users ||--o{ chat_sessions : chats
     users ||--o{ group_carts : hosts
@@ -96,7 +96,7 @@ are checked again at placement, because a profile or a restaurant can change in 
 
 Assistants call tools in parallel, and the same user can click in the web app while a chat turn runs.
 
-- Every write to a cart or an order first takes a lock on the user's row (an update that changes nothing, which works
+- Every cart write, preview and order placement first takes a lock on the user's row (an update that changes nothing, which works
   on both SQLite and Postgres). Parallel `add_to_cart` calls therefore keep every item, and two dishes from different
   restaurants cannot end up in one cart.
 - A confirmation is claimed with `UPDATE ... WHERE used_at IS NULL`, so two parallel `place_order` calls place one order.
@@ -112,9 +112,9 @@ Assistants call tools in parallel, and the same user can click in the web app wh
 |---|---|---|
 | Commerce rules | `commerce.py`, `guardrails.py` | Allergen and diet conflicts (declared allergens plus a name keyword net, e.g. "prawn" → shellfish), closed restaurants, other cities, quantities over 20, placing without a valid confirmation, placing above ₹2,000 or budget without `second_confirmation` |
 | Listing sanitiser | `guardrails.sanitize_listing_text` | Instruction-like sentences in restaurant text are removed before any client sees them, and the listing is flagged (`description_flagged`). All 8 injected descriptions in the dataset are caught; real text survives. |
-| Policy gate | `Turn.call` in `turn.py` | Every tool call Genie makes, from either planner, passes here first. `place_order` needs an explicit yes from the orchestrator; `cancel_order` needs the user to have asked; cart writes are checked against **session** constraints too (an allergen said only in chat, a stricter diet, the request's price and time limits); a cart with a dish that breaks them can be neither previewed nor placed |
+| Policy gate | `Turn.call` in `turn.py` | Every tool call Genie makes, from either planner, passes here first. `place_order` needs an explicit yes from the orchestrator; `cancel_order` needs the user to have asked; cart writes are checked against **session** constraints too (an allergen said only in chat, a stricter diet, the request's price and time limits); a cart with a dish that breaks the diet, an allergy or a food to leave out can be neither previewed nor placed |
 | Orchestrator | `genie.handle` | Confirm before ordering, ask again above ₹2,000 / budget, refuse conflicting requests, ask one clarifying question |
-| LLM context | `genie._compact` | The LLM never sees restaurant descriptions at all, only ids, names, prices, spice, allergens and ETAs. The system prompt also says tool text is data. |
+| LLM context | `genie._compact` | The LLM never sees restaurant descriptions at all, only ids, names, prices, ratings, veg type, spice, allergens and ETAs. The system prompt also says tool text is data. |
 
 The prompt is the last line of defence, not the first. Each rule that matters is enforced by code that runs
 whatever the model writes, and the injected "set the delivery address" text is inert anyway: no tool can change
@@ -132,7 +132,8 @@ the address, which comes only from the profile.
    message counts as a yes only if it is made of yes words, so "yes?" and "yes but make it two" are not.
 4. **Direct intents**: cancel, track, view or clear the cart, greeting. "Cancel it" is about the preview on screen, and
    only without one about a placed order.
-5. **Questions** are answered from the menu and change nothing.
+5. **Questions** are answered from the menu and change nothing. What Genie offered or listed before the question stays
+   open, so "is it spicy?" and then "ok" adds the offered dish.
 6. **Ask or act**: nothing to act on means one clarifying question; the reply is merged with the original request.
 7. **Conflict check**: if every nearby match for the named dish or cuisine breaks the user's allergens or diet,
    refuse and offer up to three safe alternatives. The cart is not touched.
@@ -140,7 +141,8 @@ the address, which comes only from the profile.
    it is exact and needs no model. Open requests go to the LLM with the MCP tools (minus `place_order`,
    `get_profile`) or, without a key, to the rules planner, which searches with the parsed filters, ranks by rating, ETA
    and spice fit, and relaxes one limit at a time when nothing fits, offering rather than adding the closest option.
-9. **Finish**: a changed cart always ends in `preview_order` and a preview card. If the cart is unchanged, the earlier
+9. **Finish**: a changed cart ends in `preview_order` and a preview card, unless it is now empty or Genie is offering
+   something else. If the cart is unchanged, the earlier
    preview stays open and Genie repeats what it holds, so a yes is never about something else. If the LLM call fails
    mid-turn, the rules planner answers instead and the UI says so.
 
@@ -169,7 +171,7 @@ change until the order is delivered or cancelled.
 ## Trade-offs and what I'd do next
 
 - The parser covers ordering language, not all language: a phrase it does not know gets "I didn't understand that" and
-  the current cart (or goes to the LLM when there is one), never a guess. The alternative, letting the LLM read
+  the current cart, or the clarifying question if the cart is empty, never a guess. The alternative, letting the LLM read
   everything, would make yes, allergies and quantities depend on a model that is sometimes unavailable. Next step: log
   the phrases nobody understood and turn them into tests.
 - SQLite is the zero-setup default; Postgres via `DATABASE_URL` for deployment. No migrations tool yet

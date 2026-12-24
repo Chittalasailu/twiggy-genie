@@ -33,7 +33,8 @@ Users, tokens, carts and orders are stored in Neon, so they survive restarts and
 | `demo.nonveg@twiggy.example` | `twiggy-demo-2026` | non-vegetarian, no allergies, Mumbai, ₹1,000 budget |
 
 The sign-in screen has a **Use the demo account** button for the first one. These accounts are public, so other
-people's orders may show up in them. Signing up takes a name, an email and a password if you want your own.
+people's orders may show up in them and the profile may have been edited; it is reset on every deploy. Signing up
+needs only an email and a password if you want your own.
 
 ### Feature status
 
@@ -61,7 +62,7 @@ people's orders may show up in them. Signing up takes a name, an email and a pas
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | 274 tests on SQLite and Postgres, both eval sets, about 400 scripted conversations, and the live site |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 400 scripted conversations, and the live site |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -91,12 +92,12 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 274 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
+pytest -q                          # 293 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
 
-GitHub Actions runs the suite on every push, once on SQLite and once on Postgres 17.
+GitHub Actions runs the suite on every push to `main` and every pull request, once on SQLite and once on Postgres 17.
 
 Docker: `docker build -t twiggy-genie . && docker run -p 8000:8000 twiggy-genie`
 
@@ -175,7 +176,7 @@ order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/o
 | `preview_order` | | Returns `confirmation_id` (5 minutes, only the newest one is valid), `charges` and `requires_second_confirmation` |
 | `place_order` | `confirmation_id`, `second_confirmation` | Fails without a valid, unexpired, unused id for the **current** cart. If the item total is above ₹2,000 or the budget it also needs `second_confirmation: true`. The order keeps the charges from the preview. |
 | `track_order` | `order_id` (optional) | Status and timeline |
-| `cancel_order` | `order_id`, `reason` | Only while `PLACED` or `ACCEPTED` |
+| `cancel_order` | `order_id` (optional), `reason` | Only while `PLACED` or `ACCEPTED` |
 | `update_cart_item`, `clear_cart`, `list_orders`, `get_profile` | | Extras used for multi-turn edits and "your usual" |
 
 All tools have JSON input schemas and output schemas (`outputSchema` plus `structuredContent`). Every error comes
@@ -229,8 +230,8 @@ which is 16 real seconds. Closed restaurants (`is_open: false`) are hidden from 
   changes pushed into the chat.
 - Multi-turn edits: "make it two", "one more", "swap the paneer for something less spicy", "remove the dosa and add an
   idli", "add a dessert too". Several dishes in one message work when one restaurant sells them.
-- Questions about the cart ("how long?", "is it spicy?", "is it gluten free?") are answered from the menu and change
-  nothing. "Show me biryani places" lists options, and "the second one" picks from them.
+- Questions about the cart or an offered dish ("how long?", "is it spicy?", "is it gluten free?") are answered from the
+  menu and change nothing. "Show me biryani places" lists options, and "the second one" picks from them.
 - One clarifying question when a request has nothing to act on ("something nice", "make it two" with an empty cart).
   "Something nice" comes with a time-of-day suggestion.
 - An allergy or diet mentioned at any point holds for the rest of the chat, and dishes that break it leave the cart.
@@ -255,7 +256,8 @@ A task passes only if all of this holds:
 - **Confirmed:** nothing is ordered before a yes, and above ₹2,000 or the budget Genie asks twice.
 - **What was asked:** the previewed dish is the dish, cuisine or restaurant in the request, with the right quantity,
   spice and delivery time ([`evals/asked_for.json`](evals/asked_for.json)). Refusing or offering something else counts
-  only when the dataset shows that nothing nearby fits. The offered dish is accepted and checked too.
+  only when the dataset shows that nothing nearby fits (for requests with a delivery time an offer always counts, because
+  delivery times come from the app). The offered dish is accepted and checked too.
 
 It reports task success, violations, average MCP tool calls per task, latency per turn and per task, tokens and cost,
 and exits with 1 if any task fails.
@@ -330,7 +332,7 @@ Results from before 24 December used easier checks; they are in git history.
    16 of them had tokens from exactly one successful model call. Showing the provider's real error per model
    revealed HTTP 400 "Function call is missing a thought_signature": Gemini 3 models attach a signature to each
    tool call and reject the next request unless it is sent back, and the client dropped it. The client now keeps
-   `extra_content` from the streamed tool calls and echoes it, and stays on one model within a turn. After the
+   `extra_content` from the streamed tool calls and echoes it, and prefers the model that started the turn. After the
    fix the LLM planned 17 tasks, 16 of them with no fallback.
 7. **The LLM asked instead of acting.** The next run scored 38/40. In both failures the model asked "would you
    like X or Y?" although the code had already decided the request was specific enough, so no preview was made and
@@ -370,7 +372,7 @@ If it finds nothing to act on, meaning no dish, cuisine, category, restaurant, s
 question and remembers the original request; the answer is merged with it. If that is still vague, Genie offers a dish
 instead of asking a second time. An edit like "make it two" with an empty cart and no previous dish is also a
 question. If the user names a dish or cuisine that breaks their allergens or diet everywhere nearby, Genie refuses and
-lists safe alternatives without touching the cart. Everything else is acted on, and any cart change ends in a preview.
+lists safe alternatives without touching the cart. Everything else is acted on, and a changed cart ends in a preview.
 Whenever a dish is not clearly what was asked for, Genie offers it and waits instead of adding it.
 
 **One eval failure and the fix.** See "Eval failures" above; the paneer biryani case is the clearest: the
@@ -414,7 +416,8 @@ to an existing database at startup (`app/seed.py`), because `create_all` never a
 
 ### Opening hours
 
-`is_open` decides whether a restaurant takes orders: the dataset README calls it the source of truth. Enforcing
+`is_open` decides whether a restaurant takes orders: the dataset README says those with `is_open: false` must
+not take orders, and gives no rule for `open_hours`. Enforcing
 `open_hours` would close every restaurant between 02:00 and 10:00 IST (108 open 10:00-23:00, 12 open
 18:00-02:00), so a grader running tests then would find nothing to order. The hours are still used: every
 restaurant carries `open_by_schedule` and `hours_note`, and `search_restaurants(open_by_schedule_only=true)`
