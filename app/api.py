@@ -245,6 +245,10 @@ async def api_order_stream(order_id: str, token: str = Depends(bearer)):
 
 # ------------------------------------------------------------------ Genie chat
 
+_turn_threads = anyio.CapacityLimiter(40)  # separate from the default pool, where the turns' own tool calls run
+_turns: set[asyncio.Task] = set()  # keeps running turns from being garbage collected
+
+
 @router.post("/chat")
 async def api_chat(body: ChatIn, request: Request, token: str = Depends(bearer)):
     """Stream one Genie turn as server-sent events: session, tool_call, tool_result, text, cart, preview, order, done."""
@@ -258,38 +262,36 @@ async def api_chat(body: ChatIn, request: Request, token: str = Depends(bearer))
     if user_id is None:
         raise CommerceError("UNAUTHORIZED", "Log in first.", 401)
     rate_limit(request, "chat", 60, who=user_id)
+    mcp_url = agent_mcp_url(request)
+    loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
 
+    def put(event: Optional[dict]) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
     async def emit(event: dict) -> None:
-        await queue.put(event)
+        put(event)
 
-    mcp_url = agent_mcp_url(request)
-
-    async def worker():
+    def turn() -> None:
         try:
-            await run_turn(user_id=user_id, token=token, message=body.message, emit=emit, session_id=body.session_id,
-                           mcp_url=mcp_url)
-        except asyncio.CancelledError:
-            raise
-        except BaseException:  # surface failures to the client instead of ending the stream silently
+            asyncio.run(run_turn(user_id=user_id, token=token, message=body.message, emit=emit,
+                                 session_id=body.session_id, mcp_url=mcp_url))
+        except Exception:  # surface failures to the client instead of ending the stream silently
             log.exception("Genie turn failed")
-            await queue.put({"type": "error", "message": "Something went wrong on our side. Please send that again."})
-            await queue.put({"type": "done", "outcome": "error", "tool_calls": 0, "latency_ms": 0})
+            put({"type": "error", "message": "Something went wrong on our side. Please send that again."})
+            put({"type": "done", "outcome": "error", "tool_calls": 0, "latency_ms": 0})
         finally:
-            await queue.put(None)
+            put(None)
 
-    task = asyncio.create_task(worker())
+    # The turn runs in a thread of its own: its database calls would block the server's event loop, which other
+    # requests need to commit and release their locks. If the client leaves, the turn still finishes and is saved.
+    task = asyncio.create_task(anyio.to_thread.run_sync(turn, limiter=_turn_threads))
+    _turns.add(task)
+    task.add_done_callback(_turns.discard)
 
     async def stream():
-        try:
-            while True:
-                event = await queue.get()
-                if event is None:
-                    break
-                yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
-        finally:
-            if not task.done():
-                task.cancel()
+        while (event := await queue.get()) is not None:
+            yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
