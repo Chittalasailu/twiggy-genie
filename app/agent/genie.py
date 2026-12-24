@@ -18,6 +18,7 @@ import copy
 import json
 import re
 import time
+from dataclasses import replace
 from datetime import datetime
 from typing import Optional
 
@@ -26,7 +27,7 @@ from ..db import session_scope
 from ..guardrails import check_dish
 from ..models import ChatSession, Dish, User, utcnow
 from ..security import new_id
-from . import rules
+from . import reader, rules
 from .foods import allergy_words
 from .llm import LlmError, llm_enabled, openai_tools, parse_args, stream_chat
 from .mcp_client import McpTools, ToolResult
@@ -100,7 +101,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
         "blocked_calls": len(turn.blocked), "latency_ms": latency_ms, "input_tokens": turn.input_tokens,
         "output_tokens": turn.output_tokens,
         "cost_usd": round(turn.cost_usd, 6) if mode == "llm" else 0.0, "llm_models": turn.llm_models,
-        "llm_errors": turn.llm_errors,
+        "llm_errors": turn.llm_errors, "read_by": "llm" if turn.p.by_llm else "rules", "understood": turn.p.summary(),
         "awaiting": (state.get("pending") or {}).get("stage"), "reply": reply,
     }
     await emit(summary)
@@ -111,6 +112,8 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
 
 async def handle(turn: Turn, mode: str) -> None:
     st = turn.state
+    if mode == "llm" and config.LLM_READS_MESSAGES and reader.worth_reading(turn.p):
+        await read_with_llm(turn)
     if st["allergy_open"] and not await allergy_answered(turn):
         return
     p = turn.p
@@ -148,6 +151,20 @@ async def handle(turn: Turn, mode: str) -> None:
         return
     if await picked(turn, offer, options):
         await finish_cart(turn)
+        return
+
+    if p.accepts and not (p.has_request or p.is_edit):  # "sounds great, go for it": only a plain yes places an order
+        turn.outcome = "info"
+        if turn.prior_pending:
+            return  # keep_open_preview says what is waiting for the yes
+        if turn.cart_now()["items"]:
+            await turn.call("preview_order")
+            await finish_cart(turn)
+        else:
+            await turn.say("There's nothing waiting for a yes right now. What would you like to eat?")
+        return
+    if p.open_question:
+        await answer_openly(turn)
         return
 
     # 3. Merge the answer to a clarifying question with the original request.
@@ -255,6 +272,30 @@ async def handle(turn: Turn, mode: str) -> None:
     await finish_cart(turn)
 
 
+async def read_with_llm(turn: Turn) -> None:
+    """Replace the rule parser's reading of the message with the LLM's. If that fails the rule parser's stays."""
+    st, cart = turn.state, turn.cart_now()
+    context = {
+        "cart": [{"dish": i["name"], "quantity": i["quantity"]} for i in cart["items"]],
+        "waiting_for_yes_to_order": bool(st["pending"]),
+        "offered_by_genie": [i["name"] for i in st["offer"]["items"]] if st["offer"] else [],
+        "list_shown": [f"{n}. {o['name']} from {o['restaurant']}" for n, o in enumerate(st["options"], 1)],
+        "question_asked_by_genie": "Which food is the allergy to?" if st["allergy_open"] else bool(st["clarify"]),
+        "earlier_message_the_question_was_about": st["allergy_open"] or (st["clarify"] or {}).get("original"),
+        "has_placed_an_order": bool(st["last_order_id"]),
+    }
+    started = time.monotonic()
+    try:
+        read, reply = await reader.read(turn.p, context, st["messages"], min(config.LLM_READ_SECONDS, turn.llm_left))
+        turn.count(reply)
+        if st["allergy_open"]:  # only the food matters now, and nothing the LLM says can close the question by itself
+            read = replace(turn.p, allergens=read.allergens, avoid_always=read.avoid_always, unchecked_allergy=read.unchecked_allergy)
+        turn.p = read
+    except LlmError as exc:
+        turn.llm_errors.append(f"reading: {str(exc)[:200]}")
+    turn.llm_left -= time.monotonic() - started
+
+
 async def ask_allergy(turn: Turn, original: str) -> None:
     """Nothing is ordered, added or offered until the user has said which food it is."""
     st = turn.state
@@ -267,6 +308,7 @@ async def ask_allergy(turn: Turn, original: str) -> None:
 async def allergy_answered(turn: Turn) -> bool:
     """Genie asked which food the allergy is to, so this message names that food and is never an order for it. Sets
     turn.p to the earlier request with the answer added. False when the message has been dealt with here."""
+    remember_limits(turn)  # "I'm jain" instead of an answer still counts
     p, st, original, said = turn.p, turn.state, turn.state["allergy_open"], turn.p.text.lower().replace("\u2019", "'")
     if p.wants_cancel or p.wants_clear or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change:
         return True  # none of these can order anything, and the question stays open
@@ -286,11 +328,14 @@ async def allergy_answered(turn: Turn) -> bool:
             await finish_cart(turn)
         return False
     question = p.asks or p.browse or "?" in said
-    wants_dish = p.order_words and not allergy_words(said)  # "just get me a dosa" does not answer it
+    wants_dish = (p.order_words or p.quantity or p.items) and not allergy_words(said)  # "just get me a dosa" does not answer it
     if not stated and (question or wants_dish or not foods) or re.match(r"not (?:to|allergic)\b", said):
         await ask_allergy(turn, original)
         return False
     turn.p = parse(f"{original}. " + (said if stated else "allergic to " + " and ".join(foods)))
+    turn.p.allergens = sorted({*turn.p.allergens, *p.allergens})
+    turn.p.unchecked_allergy = turn.p.unchecked_allergy or p.unchecked_allergy
+    turn.p.avoid_always += [f for f in p.avoid_always if f not in turn.p.avoid_always]
     turn.p.avoid_always += [f for f in turn.p.avoid if f not in turn.p.avoid_always]  # "I can't eat fish"
     turn.p.avoid = []
     turn.p.affirm = turn.p.deny = turn.p.allergy_unclear = False
@@ -313,8 +358,13 @@ async def plan(turn: Turn, mode: str) -> None:
         await turn.emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:500]}); answered with the rules planner."})
         before = {i["dish_id"]: i["quantity"] for i in turn.cart_before["items"]}
         # If it had already added a dish, planning again could add it twice: preview that cart instead.
-        if not any(i["quantity"] > before.get(i["dish_id"], 0) for i in turn.cart_now()["items"]):
+        if any(i["quantity"] > before.get(i["dish_id"], 0) for i in turn.cart_now()["items"]):
+            return
+        if p.has_request:
             await rules.plan_request(turn)
+        else:
+            turn.outcome = "info"
+            await turn.say("Sorry, I didn't understand that.")
 
 
 # =============================================================================== limits
@@ -552,6 +602,8 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
         agrees = re.match(r"(yes|yeah|yep|sure|ok|okay|haan|add (it|that|them))\b", p.text.lower())
         unsure = re.search(r"\b(?:not|no|but|pass|think|later|wait|never|skip|don'?t|nah|leave|instead|another|other|else|maybe|first|tell)\b",
                            re.sub(r"\b(?:why not|no (?:problem|worries|issues?))\b", " ", p.text.lower()))
+        if p.by_llm:
+            agrees, unsure = p.accepts, None
         if agrees and not unsure and not (p.has_request or p.states_limits or p.asks or p.browse or p.custom or p.swap or "?" in p.text):
             await rules.accept_offer(turn, offer)
             return True
@@ -563,7 +615,7 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
     if not options or p.remove_targets or p.swap or (p.is_edit and not p.option and not how_many):
         return False
     pick = None
-    if p.cheap and not p.names_food and re.search(r"\bcheapest\b|\bsabse sast", p.text.lower()):
+    if p.cheap and not p.names_food and (p.by_llm or re.search(r"\bcheapest\b|\bsabse sast", p.text.lower())):
         with session_scope() as db:
             pick = min(options, key=lambda o: db.get(Dish, o["dish_id"]).price)
             price = db.get(Dish, pick["dish_id"]).price
@@ -578,7 +630,7 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
             return False
     elif p.dish_query and not p.restaurant_query and not p.browse and not p.asks:
         pick = next((o for o in options if rules.is_dish(o, p.dish_query)), None)
-    elif not p.has_request and (how_many or takes and takes["it"] and not re.search(r"\bthink\b", p.text.lower())):
+    elif not p.has_request and (how_many or p.accepts or not p.by_llm and takes and takes["it"] and not re.search(r"\bthink\b", p.text.lower())):
         if len({rules.base_name(o["name"]) for o in options}) > 1:
             turn.state["options"] = options
             await turn.say("Which one should I add: " + ", ".join(o["name"] for o in options) + "?")
@@ -616,6 +668,8 @@ def read_answer(turn: Turn) -> bool:
             return True
     if p.is_edit or p.browse or p.asks:
         return False
+    if p.by_llm:
+        return True  # it was told what the question was about
     turn.p = parse(asked["original"] + ". " + p.text)
     turn.p.affirm = turn.p.deny = False
     remember_limits(turn)
@@ -834,7 +888,21 @@ def _compact(res: ToolResult) -> str:
     return json.dumps(d, ensure_ascii=False)[:4000]
 
 
-async def plan_llm(turn: Turn) -> None:
+READ_ONLY = {"search_restaurants", "get_menu", "view_cart", "track_order", "list_orders"}
+
+
+async def answer_openly(turn: Turn) -> None:
+    """A question the menus' fields don't answer ("is it filling?"). The LLM answers it without the tools that change things."""
+    turn.outcome = "info"
+    try:
+        await plan_llm(turn, answer_only=True)
+    except LlmError as exc:
+        turn.llm_errors.append(str(exc)[:300])
+        await turn.say("Sorry, I can't answer that one. I can tell you the price, delivery time, spice level, ingredients on the "
+                       "label and rating of a dish.")
+
+
+async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
     st, c = turn.state, turn.c
     context = {
         "profile": {k: turn.user[k] for k in ("diet", "allergens", "budget", "city")},
@@ -850,7 +918,13 @@ async def plan_llm(turn: Turn) -> None:
     messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\nContext:\n" + json.dumps(context, ensure_ascii=False)}]
     messages += st["messages"][-10:]
     messages.append({"role": "user", "content": turn.p.text})
-    tools = openai_tools(await turn.tools.list_tools(), exclude={"place_order", "get_profile"})
+    available = await turn.tools.list_tools()
+    exclude = {"place_order", "get_profile"}
+    if answer_only:
+        exclude = {t.name for t in available} - READ_ONLY
+        messages[0]["content"] += ("\n\nThe latest message is a question. Answer it in one or two short sentences from the tools and "
+                                   "the context. Say so if they don't tell. You can't add, change or order anything in this turn.")
+    tools = openai_tools(available, exclude=exclude)
     new_step = True
 
     async def on_text(delta: str) -> None:
@@ -862,7 +936,7 @@ async def plan_llm(turn: Turn) -> None:
         await turn.emit({"type": "text", "delta": delta})
 
     model = None
-    left = config.LLM_TURN_SECONDS  # time spent waiting for the LLM; tool calls don't count
+    left = turn.llm_left  # time spent waiting for the LLM; tool calls don't count
     for _ in range(config.MAX_AGENT_STEPS):
         # Stay on the model that started this turn: Gemini's thought signatures belong to the model that made them.
         started = time.monotonic()
@@ -870,12 +944,7 @@ async def plan_llm(turn: Turn) -> None:
         reply = await stream_chat(messages, tools, on_text, prefer=model, seconds=left)
         left -= time.monotonic() - started
         model = reply.model or model
-        turn.llm_errors += [e[:200] for e in reply.skipped]
-        turn.input_tokens += reply.input_tokens
-        turn.output_tokens += reply.output_tokens
-        turn.cost_usd += reply.cost_usd
-        if reply.model and reply.model not in turn.llm_models:
-            turn.llm_models.append(reply.model)
+        turn.count(reply)
         if not reply.tool_calls:
             if not reply.content and not turn.cart_changed:
                 raise LlmError("the model sent an empty answer")

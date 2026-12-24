@@ -110,6 +110,9 @@ LLM_COOLDOWN_SECONDS = float(os.getenv("LLM_COOLDOWN_SECONDS", "120"))  # skip a
 LLM_TIMEOUT_COOLDOWN_SECONDS = float(os.getenv("LLM_TIMEOUT_COOLDOWN_SECONDS", "30"))
 # Longest total wait for the LLM in one user message, over all steps and models. Then the rules planner answers.
 LLM_TURN_SECONDS = float(os.getenv("LLM_TURN_SECONDS", "12"))
+# The LLM also reads the messages (app/agent/reader.py). Off, or when it takes longer than this, the rule parser does.
+LLM_READS_MESSAGES = _bool("LLM_READS_MESSAGES", True)
+LLM_READ_SECONDS = float(os.getenv("LLM_READ_SECONDS", "5"))
 # "auto" uses the LLM when a key is set and the rules planner otherwise.
 AGENT_MODE = os.getenv("AGENT_MODE", "auto").strip().lower()
 MAX_AGENT_STEPS = int(os.getenv("MAX_AGENT_STEPS", "8"))

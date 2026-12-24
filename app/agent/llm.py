@@ -85,7 +85,7 @@ def cost_usd(input_tokens: int, output_tokens: int, model: str = "") -> float:
 
 
 async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: Optional[str] = None,
-                      seconds: Optional[float] = None) -> LlmReply:
+                      seconds: Optional[float] = None, tool_choice: str = "auto") -> LlmReply:
     """Stream one completion from the first model that answers. Calls `await on_text(delta)` for content
     tokens; returns the full reply. Falls through to the next model only if nothing was streamed yet.
     `seconds` limits the whole call, all models together."""
@@ -111,7 +111,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
         try:
             try:
                 async with asyncio.timeout(left):
-                    reply = await _stream_once(model, messages, tools, relay)
+                    reply = await _stream_once(model, messages, tools, relay, tool_choice)
             except TimeoutError as exc:
                 raise LlmTimeout(f"no full reply within the {left:.0f}s left for this message") from exc
             reply.skipped = errors
@@ -124,12 +124,12 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
     raise LlmError("; ".join(errors)[:600])
 
 
-async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_text) -> LlmReply:
+async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_text, tool_choice: str = "auto") -> LlmReply:
     body = {
         "model": model,
         "messages": messages,
         "tools": tools,
-        "tool_choice": "auto",
+        "tool_choice": tool_choice,
         "temperature": 0.2,
         "stream": True,
         "stream_options": {"include_usage": True},

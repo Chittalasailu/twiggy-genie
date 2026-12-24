@@ -57,7 +57,7 @@ def _fake_provider(monkeypatch, behaviour):
     """behaviour: model -> "ok" | "fail" | "fail_after_text". Records which models were called."""
     called = []
 
-    async def fake_once(model, messages, tools, on_text):
+    async def fake_once(model, messages, tools, on_text, tool_choice="auto"):
         called.append(model)
         if behaviour[model] == "fail_after_text":
             await on_text("Looking")
@@ -159,7 +159,7 @@ def test_reasoning_effort_and_timeout_are_set_per_model(monkeypatch):
 def _slow_provider(monkeypatch, delay):
     called = []
 
-    async def slow_once(model, messages, tools, on_text):
+    async def slow_once(model, messages, tools, on_text, tool_choice="auto"):
         called.append(model)
         await asyncio.sleep(delay)
         return llm.LlmReply(content="late", model=model)

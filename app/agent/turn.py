@@ -5,6 +5,7 @@ from datetime import timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
 from .. import commerce
+from .. import config
 from ..db import session_scope
 from ..geo import eta_minutes
 from ..guardrails import check_dish
@@ -65,6 +66,7 @@ class Turn:
         self.previewed: Optional[dict] = None
         self.outcome: Optional[str] = None
         self.texts: list[str] = []
+        self.llm_left = config.LLM_TURN_SECONDS  # what is left of this message's time for the LLM
         self.input_tokens = 0
         self.output_tokens = 0
         self.cost_usd = 0.0
@@ -117,6 +119,15 @@ class Turn:
                 elif food:
                     out.append((line.model_dump(), f"you asked me to leave out {food}"))
         return out
+
+    def count(self, reply) -> None:
+        """Add one LLM reply to this message's tokens, cost and models."""
+        self.llm_errors += [e[:200] for e in reply.skipped]
+        self.input_tokens += reply.input_tokens
+        self.output_tokens += reply.output_tokens
+        self.cost_usd += reply.cost_usd
+        if reply.model and reply.model not in self.llm_models:
+            self.llm_models.append(reply.model)
 
     async def say(self, text: str) -> None:
         if self.texts:

@@ -64,7 +64,7 @@ _DENY = re.compile(
 _LAUGH = re.compile(r"^(?:ha+[\s,.!]*){2,}$")  # a single "ha" is a Hindi yes
 # "don't remove the dosa", "dosa mat hatao": the user wants no change. "don't add peanuts" is a food to avoid instead.
 _DONT_CHANGE = re.compile(
-    r"\b(?:don'?t|do not|never|no need to)\s+(?:you |even |want (?:you )?to |need to )?(?:(?:remove|drop|delete|cancel|take (?:out|off)|get rid of|change|swap|"
+    r"\b(?:don'?t|do not|never|no need to)\s+(?:you |dare |even |want (?:you )?to |need to )*(?:(?:remove|drop|delete|cancel|take (?:out|off)|get rid of|change|swap|"
     r"replace|switch|clear|empty|double)\b|add (?:anything(?! (?:with|containing|that|having))|it|that|this|them|one|more|another)\b|(?:make|keep|set) (?:it|that|them|"
     r"the [a-z]+) (?:to )?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)\b).*?"
     r"(?=[.;,!]|\b(?:but|just|because|since|as i|i am|i'm|i have|we are|my)\b|\band (?:add|make|get|give|order|remove|change)\b|$)"
@@ -113,6 +113,10 @@ class Parsed:
     hypothetical: bool = False  # "how much if I make it two?"
     what_if: Optional["Edit"] = None  # the change such a question is about
     question: bool = False
+    # only from the LLM's reading (reader.py)
+    by_llm: bool = False
+    accepts: bool = False  # agrees to an offer in other words than yes; never enough to place an order
+    open_question: bool = False  # a question that is not about price, time, spice, ingredients, rating or address
     wants_address_change: bool = False
     wants_usual: bool = False
     wants_last_order: bool = False
@@ -196,7 +200,8 @@ class Parsed:
 
     def summary(self) -> dict:
         """What was understood, for the LLM's context."""
-        skip = {"text", "affirm", "deny", "greeting", "thanks", "order_words", "question", "qty_edits"}
+        skip = {"text", "affirm", "deny", "greeting", "thanks", "order_words", "question", "qty_edits", "by_llm", "accepts",
+                "open_question"}
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name not in skip and getattr(self, f.name) not in (None, [], False)}
 

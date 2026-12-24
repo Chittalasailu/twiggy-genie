@@ -13,6 +13,7 @@ _TMP = tempfile.mkdtemp(prefix="twiggy-test-")
 # TEST_DATABASE_URL runs the suite against Postgres (an empty database); default is a throwaway SQLite file.
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{Path(_TMP, 'test.db').as_posix()}"
 os.environ["AGENT_MODE"] = "rules"
+os.environ["LLM_READS_MESSAGES"] = "0"  # tests of the reader switch it on
 os.environ["SIM_SECONDS_PER_MINUTE"] = "0.05"
 os.environ.pop("LLM_API_KEY", None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
