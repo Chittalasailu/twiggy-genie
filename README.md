@@ -50,7 +50,7 @@ needs only an email and a password if you want your own.
 | Streaming replies with the tool trace | Done | `web/app.js` |
 | Preference memory ("my usual", "repeat my last order") | Done | `app/agent/rules.py` |
 | Live tracking pushed into the chat | Done | `/api/orders/{id}/stream` |
-| Bonus: voice in and out | Done; voice input needs a browser with the Web Speech API (Chrome, Edge, Safari) | `web/app.js` |
+| Bonus: voice in and out | Done, tested in Chrome 159 on a Mac; voice input needs a browser with the Web Speech API | `web/app.js` |
 | Bonus: Hinglish | Done for common phrases | `app/agent/parser.py` |
 | Bonus: group order through a shared link | Done, one restaurant per group | `web/group.html` |
 | Bonus: suggestions by time or weather | Time of day done; weather not built | `app/agent/genie.py` |
@@ -62,7 +62,7 @@ needs only an email and a password if you want your own.
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 400 scripted conversations, and the live site |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 400 scripted conversations, the live site, and spoken orders with AI-generated voices |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -92,7 +92,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 293 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
+pytest -q                          # 300 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -449,6 +449,9 @@ data/              the provided dataset
 
 ## Limitations
 
+- Voice input uses the browser's own speech recognition, set to Indian English. It writes "two" as "to" or "tu" and "teen
+  sau" as "3 sal", which Genie corrects. Very short words such as "no" or "haan" are sometimes not heard; Genie then says
+  so, and nothing is ordered. Not tested on phones or in Safari and Edge.
 - Charges are a fixed demo rule (above). There are no surge fees, coupons or payments.
 - One cart per user, one restaurant per cart, as on Swiggy and Zomato: one rider collects from one kitchen, so
   there is one ETA and one delivery fee. Adding a dish from another restaurant returns `DIFFERENT_RESTAURANT`,
