@@ -21,6 +21,8 @@ const state = {
   busy: false,
   speak: false,
   orderStream: null,
+  chatStream: null,
+  mic: null,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -139,6 +141,8 @@ function logout() {
   // The next person to log in on this device must not see this user's order, cart, token or form values.
   if (state.orderStream) state.orderStream.abort();
   state.orderStream = null;
+  if (state.chatStream) state.chatStream.abort();
+  if (state.mic) state.mic.abort();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   $("#messages").innerHTML = "";
   $("#cartBody").innerHTML = "";
@@ -240,15 +244,18 @@ async function send(text) {
   $("#messages").setAttribute("aria-busy", "true"); // screen readers read the finished reply, not every token
   const trace = addEl("trace", "");
   let bubble = null, reply = "", finished = false;
+  const stream = state.chatStream = new AbortController(); // aborted by logout()
 
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ message: text, session_id: state.sessionId }),
+      signal: stream.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
     for await (const ev of sse(res)) {
+      if (stream.signal.aborted) return; // events already read belong to the user who logged out
       switch (ev.type) {
         case "session":
           state.sessionId = ev.session_id;
@@ -303,6 +310,7 @@ async function send(text) {
     }
     if (!finished) throw new Error("The connection dropped before Genie finished. Check your cart, then send that again.");
   } catch (err) {
+    if (stream.signal.aborted) return;
     addEl("notice warn", esc(err.message));
     if (!$("#input").value) $("#input").value = text;
   } finally {
@@ -420,18 +428,19 @@ function setupMic() {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("#btnMic");
   if (!Rec) { btn.disabled = true; btn.title = "Voice input is not supported in this browser"; return; }
-  const rec = new Rec();
+  const rec = state.mic = new Rec();
   rec.lang = "en-IN";
   rec.interimResults = true;
   // Chrome drops a lone "yes" in its default mode. Android marks unfinished text as final in this one, so not there.
   rec.continuous = /Chrome\//.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
   let sent = false;
+  let speaker = null; // the login the mic was opened in
   let answered = false; // a result or an error; Chrome can also stop after a short word with neither
   let silence = 0;
   const stopOnSilence = () => { clearTimeout(silence); silence = setTimeout(() => rec.stop(), 8000); };
   const notHeard = () => addEl("notice warn", "I didn't catch that. Tap the mic and try again, or type it.");
   rec.onresult = (e) => {
-    if (sent) return;
+    if (sent || speaker !== state.token) return;
     answered = true;
     stopOnSilence();
     const text = [...e.results].map((r) => r[0].transcript).join(" ");
@@ -440,7 +449,7 @@ function setupMic() {
   };
   let live = false;
   const setLive = (on) => { live = on; btn.classList.toggle("live", on); btn.setAttribute("aria-pressed", String(on)); };
-  rec.onend = () => { clearTimeout(silence); setLive(false); if (!answered) notHeard(); };
+  rec.onend = () => { clearTimeout(silence); setLive(false); if (!answered && speaker === state.token) notHeard(); };
   rec.onerror = (e) => {
     answered = true;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") addEl("notice warn", "Allow the microphone for this site to speak your order.");
@@ -452,6 +461,7 @@ function setupMic() {
     if ("speechSynthesis" in window) speechSynthesis.cancel(); // don't transcribe Genie's own voice
     setLive(true);
     answered = sent = false;
+    speaker = state.token;
     rec.start();
     stopOnSilence();
   });
