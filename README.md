@@ -62,7 +62,7 @@ needs only an email and a password if you want your own.
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 400 scripted conversations, the live site, and spoken orders with AI-generated voices |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 550 scripted conversations, the live site, and spoken orders with AI-generated voices |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -92,7 +92,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 300 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
+pytest -q                          # 363 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -231,10 +231,14 @@ which is 16 real seconds. Closed restaurants (`is_open: false`) are hidden from 
 - Multi-turn edits: "make it two", "one more", "swap the paneer for something less spicy", "remove the dosa and add an
   idli", "add a dessert too". Several dishes in one message work when one restaurant sells them.
 - Questions about the cart or an offered dish ("how long?", "is it spicy?", "is it gluten free?") are answered from the
-  menu and change nothing. "Show me biryani places" lists options, and "the second one" picks from them.
+  menu and change nothing. So are conditions ("yes if it's under ₹300") and "what if I make it two?". "Show me biryani
+  places" lists options, and "the second one" or "the cheapest one" picks from them.
+- "Don't remove it" changes nothing. "Cancel both orders", "cancel my first order" and "cancel the dosa order" cancel the
+  orders named; a placed order cannot be edited, and Genie says so.
 - One clarifying question when a request has nothing to act on ("something nice", "make it two" with an empty cart).
   "Something nice" comes with a time-of-day suggestion.
-- An allergy or diet mentioned at any point holds for the rest of the chat, and dishes that break it leave the cart.
+- An allergy or diet mentioned at any point holds for the rest of the chat, and dishes that break it leave the cart. After
+  "I have an allergy", nothing is ordered until the user says which food. Genie says when the menus have no label for it.
 - Always a preview card, and an order only after "yes". Above ₹2,000 or the user's budget it asks a second time.
 - Preference memory: "hi" offers "your usual" from past orders; "my usual" reorders it, and "repeat my last order"
   reorders everything in it.
@@ -353,6 +357,11 @@ Results from before 24 December used easier checks; they are in git history.
     Mumbai and Hyderabad, which have no dessert restaurants) the model searched eight times, reached the step limit and
     never wrote a reply. A cuisine nobody nearby serves is now answered in code, and a model that ends without an answer
     hands over to the rules planner.
+12. **Genie put the allergy on the menu.** A second round of about 150 conversations, written to break the chat, found that
+    after "I have an allergy" and "Which food?", the answer "fish" was read as an order for fish. "Ha ha" counted as a yes
+    ("ha" is one in Hindi), "don't remove the dosa" removed it, and "remove one idli and one dosa" added a dosa. An open
+    allergy question now blocks `place_order` in code and its answer is only ever read as a food to avoid. The rest are
+    parser fixes, and all of them are tests.
 
 ---
 

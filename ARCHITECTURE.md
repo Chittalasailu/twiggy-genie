@@ -127,11 +127,13 @@ the address, which comes only from the profile.
    19 in "Royal Co 19" or the 8 in "8 pm" is never a quantity. Common Hinglish is covered ("teekha", "300 ke andar",
    "do kar do").
 2. **Safety first**: allergies and diets in the message join the session, and dishes that now break them leave the
-   cart, before anything else happens. An allergy without a food ("I have allergies") is asked about.
+   cart, before anything else happens. An allergy without a food ("I have allergies") is asked about. Until that is
+   answered, `place_order` is blocked, and the answer is read only as a food to avoid, never as an order.
 3. **Yes** acts on one thing only: the open preview (once more above ₹2,000 / budget), or else Genie's last offer. A
-   message counts as a yes only if it is made of yes words, so "yes?" and "yes but make it two" are not.
+   message counts as a yes only if it is made of yes words, so "yes?" and "yes but make it two" are not. After any other
+   message, an order that needs two yeses needs both again.
 4. **Direct intents**: cancel, track, view or clear the cart, greeting. "Cancel it" is about the preview on screen, and
-   only without one about a placed order.
+   only without one about a placed order. "Don't remove it" is read before the edits, so it is never carried out as one.
 5. **Questions** are answered from the menu and change nothing. What Genie offered or listed before the question stays
    open, so "is it spicy?" and then "ok" adds the offered dish.
 6. **Ask or act**: nothing to act on means one clarifying question; the reply is merged with the original request.

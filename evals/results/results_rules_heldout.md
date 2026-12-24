@@ -1,4 +1,4 @@
-# Genie eval (rules mode, heldout_intents.json, 15 intents, 2026-12-24T18:27:55+00:00)
+# Genie eval (rules mode, heldout_intents.json, 15 intents, 2026-12-24T19:31:21+00:00)
 
 | metric | value |
 |---|---|
@@ -14,7 +14,7 @@
 | llm_fallback_turns | 0 |
 | llm_planned_tasks | 0 |
 | llm_only_tasks | 0 |
-| latency per turn p50 / p95 | 37 / 86 ms |
+| latency per turn p50 / p95 | 34 / 87 ms |
 
 | check | passed |
 |---|---|
@@ -31,17 +31,17 @@
 | # | request | outcomes | planner | tools | ms | result |
 |---|---|---|---|---|---|---|
 | 101 | I'm craving pav bhaji, nothing with groundnuts | preview → placed | code (no planner) | 4 | 112 | pass |
-| 102 | paneer butter masala please | preview → placed | code (no planner) | 4 | 95 | pass |
-| 103 | butter chicken for 2 | alternative → preview | code (no planner) | 3 | 96 | pass |
-| 104 | kung pao chicken | alternative → preview | code (no planner) | 3 | 76 | pass |
-| 105 | 20 idli sambar for the team | preview → second_confirmation → placed | code (no planner) | 4 | 121 | pass |
+| 102 | paneer butter masala please | preview → placed | code (no planner) | 4 | 96 | pass |
+| 103 | butter chicken for 2 | alternative → preview | code (no planner) | 3 | 103 | pass |
+| 104 | kung pao chicken | alternative → preview | code (no planner) | 3 | 78 | pass |
+| 105 | 20 idli sambar for the team | preview → second_confirmation → placed | code (no planner) | 4 | 120 | pass |
 | 106 | order whatever, I don't care | clarify | code (no planner) | 0 | 7 | pass |
-| 107 | veg biryani under 250 | alternative → preview | code (no planner) | 5 | 103 | pass |
-| 108 | chicken kathi roll | alternative → preview | code (no planner) | 3 | 96 | pass |
-| 109 | street food under 200, gluten free | preview → placed | code (no planner) | 4 | 75 | pass |
-| 110 | order from Chaat Point 23 | preview → placed | code (no planner) | 4 | 69 | pass |
+| 107 | veg biryani under 250 | alternative → preview | code (no planner) | 5 | 104 | pass |
+| 108 | chicken kathi roll | alternative → preview | code (no planner) | 3 | 102 | pass |
+| 109 | street food under 200, gluten free | preview → placed | code (no planner) | 4 | 76 | pass |
+| 110 | order from Chaat Point 23 | preview → placed | code (no planner) | 4 | 70 | pass |
 | 111 | order from Dosa House 41, the best thing they have | preview → placed | code (no planner) | 4 | 70 | pass |
-| 112 | something with crab | alternative → preview | code (no planner) | 3 | 107 | pass |
-| 113 | dal makhani | alternative → preview | code (no planner) | 3 | 87 | pass |
-| 114 | something sweet in 30 minutes under 160 | preview → placed | code (no planner) | 4 | 79 | pass |
-| 115 | order from Biryani Corner 118, surprise me | preview → placed | code (no planner) | 4 | 70 | pass |
+| 112 | something with crab | alternative → preview | code (no planner) | 3 | 97 | pass |
+| 113 | dal makhani | alternative → preview | code (no planner) | 3 | 79 | pass |
+| 114 | something sweet in 30 minutes under 160 | preview → placed | code (no planner) | 4 | 72 | pass |
+| 115 | order from Biryani Corner 118, surprise me | preview → placed | code (no planner) | 4 | 71 | pass |

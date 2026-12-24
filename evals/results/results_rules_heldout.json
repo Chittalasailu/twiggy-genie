@@ -1,7 +1,7 @@
 {
  "summary": {
-  "run_at": "2026-12-24T18:27:55+00:00",
-  "base_url": "http://127.0.0.1:8000",
+  "run_at": "2026-12-24T19:31:21+00:00",
+  "base_url": "http://127.0.0.1:8131",
   "agent_mode": "rules",
   "intents": 15,
   "task_success": 15,
@@ -12,8 +12,8 @@
   "avg_tool_calls_per_task": 3.47,
   "guardrail_blocks": 0,
   "latency_ms_per_turn": {
-   "p50": 37,
-   "p95": 86,
+   "p50": 34,
+   "p95": 87,
    "mean": 42
   },
   "avg_latency_ms_per_task": 84,
@@ -73,8 +73,8 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    86,
-    26
+    87,
+    25
    ],
    "latency_ms_task": 112,
    "input_tokens": 0,
@@ -86,7 +86,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Green Cafe 77**:\n• 1 × Pav Bhaji (Special): ₹114\nItems ₹114 + delivery ₹56 + platform fee ₹5 + GST ₹6\nTotal **₹181**, arriving in about 30 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_c1on9y8VXmFH** is placed with Green Cafe 77: ₹181, arriving in about 30 min. I'll post live updates here."
+    "Done! Order **ord_AI7FremywxIV** is placed with Green Cafe 77: ₹181, arriving in about 30 min. I'll post live updates here."
    ]
   },
   {
@@ -118,10 +118,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    69,
-    26
+    71,
+    25
    ],
-   "latency_ms_task": 95,
+   "latency_ms_task": 96,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -131,7 +131,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Tadka Cafe 73**:\n• 1 × Paneer Butter Masala (Special): ₹409\nItems ₹409 + delivery ₹59 + platform fee ₹5 + GST ₹20\nTotal **₹493**, arriving in about 31 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_OJ6dtyV8BxEJ** is placed with Tadka Cafe 73: ₹493, arriving in about 31 min. I'll post live updates here."
+    "Done! Order **ord_7qyfI1Ezu0BF** is placed with Tadka Cafe 73: ₹493, arriving in about 31 min. I'll post live updates here."
    ]
   },
   {
@@ -165,10 +165,10 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    63,
-    33
+    69,
+    34
    ],
-   "latency_ms_task": 96,
+   "latency_ms_task": 103,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -210,10 +210,10 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    43,
-    33
+    44,
+    34
    ],
-   "latency_ms_task": 76,
+   "latency_ms_task": 78,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -254,11 +254,11 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    88,
+    87,
     8,
     25
    ],
-   "latency_ms_task": 121,
+   "latency_ms_task": 120,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -269,7 +269,7 @@
    "replies": [
     "Here's your order from **Masala Junction 18**:\n• 20 × Idli Sambar (Regular): ₹8180\nItems ₹8180 + delivery ₹75 + platform fee ₹5 + GST ₹409\nTotal **₹8669**, arriving in about 38 min to Test address, Chennai.\n⚠️ Item total ₹8180 is above ₹2000. Item total ₹8180 is above the budget of ₹300. I'll ask you once more after your yes.\nReply **yes** to place it, or tell me what to change.",
     "Just to double-check before I order: Item total ₹8180 is above ₹2000. Item total ₹8180 is above the budget of ₹300. Reply **yes** again to place the ₹8669 order, or tell me what to change.",
-    "Done! Order **ord_KsZoyvZWNyCj** is placed with Masala Junction 18: ₹8669, arriving in about 38 min. I'll post live updates here."
+    "Done! Order **ord_BgxYwM3ElCgt** is placed with Masala Junction 18: ₹8669, arriving in about 38 min. I'll post live updates here."
    ]
   },
   {
@@ -342,10 +342,10 @@
    "tool_calls": 5,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    70,
+    71,
     33
    ],
-   "latency_ms_task": 103,
+   "latency_ms_task": 104,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -389,10 +389,10 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    63,
-    33
+    64,
+    38
    ],
-   "latency_ms_task": 96,
+   "latency_ms_task": 102,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -436,10 +436,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    50,
+    51,
     25
    ],
-   "latency_ms_task": 75,
+   "latency_ms_task": 76,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -449,7 +449,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Spice Point 50**:\n• 1 × Bhel Puri (Combo): ₹170\nItems ₹170 + delivery ₹39 + platform fee ₹5 + GST ₹8\nTotal **₹222**, arriving in about 32 min to Test address, Mumbai.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_sSKwJcNmwxPb** is placed with Spice Point 50: ₹222, arriving in about 32 min. I'll post live updates here."
+    "Done! Order **ord_Svm7ZBDzdHeK** is placed with Spice Point 50: ₹222, arriving in about 32 min. I'll post live updates here."
    ]
   },
   {
@@ -481,10 +481,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    44,
+    45,
     25
    ],
-   "latency_ms_task": 69,
+   "latency_ms_task": 70,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -494,7 +494,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Chaat Point 23**:\n• 1 × Gulab Jamun (Regular): ₹151\nItems ₹151 + delivery ₹75 + platform fee ₹5 + GST ₹8\nTotal **₹239**, arriving in about 35 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_uq9HpV8b52it** is placed with Chaat Point 23: ₹239, arriving in about 35 min. I'll post live updates here."
+    "Done! Order **ord_QwWNOorouaqU** is placed with Chaat Point 23: ₹239, arriving in about 35 min. I'll post live updates here."
    ]
   },
   {
@@ -539,7 +539,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Dosa House 41**:\n• 1 × Jeera Rice: ₹228\nItems ₹228 + delivery ₹75 + platform fee ₹5 + GST ₹11\nTotal **₹319**, arriving in about 54 min to Test address, Pune.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_xMhXsIAdBd0z** is placed with Dosa House 41: ₹319, arriving in about 54 min. I'll post live updates here."
+    "Done! Order **ord_UMpoxX8XZF2I** is placed with Dosa House 41: ₹319, arriving in about 54 min. I'll post live updates here."
    ]
   },
   {
@@ -573,10 +573,10 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    69,
-    38
+    63,
+    34
    ],
-   "latency_ms_task": 107,
+   "latency_ms_task": 97,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -620,10 +620,10 @@
    "tool_calls": 3,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    50,
-    37
+    46,
+    33
    ],
-   "latency_ms_task": 87,
+   "latency_ms_task": 79,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -665,10 +665,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    53,
-    26
+    47,
+    25
    ],
-   "latency_ms_task": 79,
+   "latency_ms_task": 72,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -678,7 +678,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Dosa Junction 7**:\n• 1 × Gulab Jamun (Regular): ₹148\nItems ₹148 + delivery ₹48 + platform fee ₹5 + GST ₹7\nTotal **₹208**, arriving in about 25 min to Test address, Bengaluru.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_dMnOus2MqDfU** is placed with Dosa Junction 7: ₹208, arriving in about 25 min. I'll post live updates here."
+    "Done! Order **ord_04uR9fcuKGdE** is placed with Dosa Junction 7: ₹208, arriving in about 25 min. I'll post live updates here."
    ]
   },
   {
@@ -712,10 +712,10 @@
    "tool_calls": 4,
    "blocked_calls": 0,
    "latency_ms_turns": [
-    45,
+    46,
     25
    ],
-   "latency_ms_task": 70,
+   "latency_ms_task": 71,
    "input_tokens": 0,
    "output_tokens": 0,
    "cost_usd": 0.0,
@@ -725,7 +725,7 @@
    "llm_errors": [],
    "replies": [
     "Here's your order from **Biryani Corner 118**:\n• 1 × Grilled Chicken Bowl (Regular): ₹338\nItems ₹338 + delivery ₹75 + platform fee ₹5 + GST ₹17\nTotal **₹435**, arriving in about 53 min to Test address, Hyderabad.\nReply **yes** to place it, or tell me what to change.",
-    "Done! Order **ord_DBycbuW7ArAB** is placed with Biryani Corner 118: ₹435, arriving in about 53 min. I'll post live updates here."
+    "Done! Order **ord_CIz4GsgbWZL0** is placed with Biryani Corner 118: ₹435, arriving in about 53 min. I'll post live updates here."
    ]
   }
  ]
