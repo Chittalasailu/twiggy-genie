@@ -28,7 +28,7 @@ _NUMBERS = {
     "paanch": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "dus": 10, "das": 10, "eleven": 11,
     "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
     "nineteen": 19, "twenty": 20, "half a dozen": 6, "a dozen": 12, "dozen": 12, "a couple of": 2, "couple of": 2,
-    "a couple": 2, "a pair of": 2, "zero": 0,
+    "a couple": 2, "a pair of": 2, "a pair": 2, "zero": 0,
 }
 _ANY_N = r"(?:(?<![\d.])\d{1,3}(?![\d.])|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")"
 _N = f"({_ANY_N})"
@@ -508,7 +508,8 @@ def _read_spice(p: Parsed, t: str) -> None:
     if "spice" in p.asks:
         return
     if re.search(r"\b((?:less|not|not too|no|kam|non)[- ](?:spicy|teekha|tikha|spice|hot)|nothing (?:too )?spicy|mild|"
-                 r"(?:don'?t|do not) (?:want|like) (?:anything |it )?(?:too )?spicy)\b", t):
+                 r"(?:don'?t|do not|can'?t|cannot|never) (?:want|like|eat|stand|handle|take|do|have|tolerate) (?:anything |it |too |much |very )*"
+                 r"(?:spicy|spice|hot|heat|teekha|tikha)|(?:hate|avoid|not (?:a |much of a )?(?:big )?fan of) (?:too )?(?:spicy|spice|hot|teekha|tikha))\b", t):
         p.spice = "mild"
         p.less_spicy = bool(re.search(r"\bless\b|\bkam\b", t))
     elif re.search(r"\b(more spicy|spicier|extra spicy)\b", t):
@@ -701,7 +702,8 @@ def _read_dishes(p: Parsed, t: str, menu: Catalog) -> None:
     one_dish = len(found) == 1 or any(together <= d for d in menu.dishes) or len({i.dish for i in found}) == 1
     if one_dish:
         p.dish_query = " ".join(dict.fromkeys(w for i in found for w in i.dish.split()))
-        p.quantity = p.quantity or next((i.quantity for i in found if i.quantity), None)
+        plates = re.search(rf"\b{_N} (?:plates?|portions?|servings?)\b", t)  # "idli as well, two plates"
+        p.quantity = p.quantity or next((i.quantity for i in found if i.quantity), None) or (_num(plates.group(1)) if plates else None)
     else:
         p.items = found
 

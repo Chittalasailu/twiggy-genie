@@ -148,3 +148,16 @@ def test_swap_out_scratch_and_what_if_i_cancel():
     assert parse("swap the dosa out for idli").swap_target == "dosa"
     assert parse("actually scratch the idli").remove_targets == ["idli"] and not parse("scratch that").remove_targets
     assert parse("what happens if I cancel?").asks_cancel and not parse("what happens if I cancel?").wants_cancel
+
+
+@pytest.mark.parametrize("message, spice", [
+    ("can't stand spicy stuff btw", "mild"), ("I can't handle heat", "mild"), ("I hate spicy food", "mild"), ("don't like it hot", "mild"),
+    ("not a fan of spicy food", "mild"), ("I love spicy", "hot"), ("something hot", "hot"),
+])
+def test_disliking_spice_is_not_wanting_it(message, spice):
+    assert parse(message).spice == spice
+
+
+def test_a_pair_and_two_plates():
+    assert tuple(parse("hmm make that a pair").qty_edit) == ("set", 2, None) and not parse("make that a pair").swap
+    assert parse("my flatmate wants idli as well, two plates").quantity == 2 and parse("dosa, 3 plates").quantity == 3

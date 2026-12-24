@@ -101,6 +101,11 @@ def test_plain_messages_do_not_wait_for_the_llm(message):
     assert not reader.worth_reading(parse(message))
 
 
+@pytest.mark.parametrize("message", ["मुझे दो मसाला डोसा चाहिए", "हाँ", "எனக்கு தோசை வேண்டும்"])
+def test_other_scripts_always_go_to_the_llm(message):
+    assert reader.worth_reading(parse(message))
+
+
 def test_the_answer_to_genies_question_comes_with_the_question(base_url, make_user, reads):
     forms = reads({"intent": "order"}, {"intent": "order", "cuisine": "South Indian", "quantity": 2})
     outs, cart, _ = talk(base_url, make_user, ["fix me up with nice grub for two", "the southern kind"])

@@ -123,6 +123,8 @@ def worth_reading(p: Parsed) -> bool:
     text = p.text.lower()
     if p.affirm or p.greeting or p.thanks or p.wants_help or _NO.fullmatch(text.strip()):
         return False
+    if any(c.isalpha() and not c.isascii() for c in text):  # "मसाला डोसा": the rules read only English letters
+        return True
     known = catalog().by_stem
     return any(w not in _PLAIN and stem(w) not in known for w in re.findall(r"[a-z']+", text))
 

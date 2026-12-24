@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional
@@ -24,7 +25,7 @@ class LlmReply:
 
 
 class LlmError(RuntimeError):
-    pass
+    pause: Optional[float] = None  # seconds until the provider says a retry can work
 
 
 class LlmTimeout(LlmError):
@@ -72,6 +73,8 @@ def _trip(model: str, exc: LlmError) -> None:
     pause = config.LLM_COOLDOWN_SECONDS
     if isinstance(exc, LlmTimeout):
         pause = min(pause, config.LLM_TIMEOUT_COOLDOWN_SECONDS, 2 * exc.limit if exc.limit else pause)
+    elif exc.pause:
+        pause = min(pause, exc.pause)
     _paused_until[model] = time.monotonic() + pause
 
 
@@ -167,7 +170,10 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
                     if r.status_code == 503:
                         raise LlmBusy(f"HTTP 503: {_error_text(await r.aread())}", 5)
                     if r.status_code >= 400:
-                        raise LlmError(f"HTTP {r.status_code}: {_error_text(await r.aread())}")
+                        raw = await r.aread()
+                        error = LlmError(f"HTTP {r.status_code}: {_error_text(raw)}")
+                        error.pause = _retry_after(raw) if r.status_code == 429 else None
+                        raise error
                     async for line in _sse_lines(r):
                         if line == "[DONE]":
                             break
@@ -207,13 +213,21 @@ async def _stream_once(model: str, messages: list[dict], tools: list[dict], on_t
     return reply
 
 
+def _retry_after(raw: bytes) -> Optional[float]:
+    """Gemini's rate limit errors end with "Please retry in 27.4s"."""
+    m = re.search(rb"retry in (?:(\d+)m)?([\d.]+)(m?s)", raw)
+    return int(m[1] or 0) * 60 + float(m[2]) / (1000 if m[3] == b"ms" else 1) + 1 if m else None
+
+
 def _error_text(raw: bytes) -> str:
     """The provider's own error message ({"error": {"status", "message"}}, possibly in a list), else raw text."""
     text = raw.decode(errors="replace")
     try:
         data = json.loads(text)
         err = (data[0] if isinstance(data, list) and data else data).get("error") or {}
-        return f"{err.get('status') or err.get('type') or ''} {err.get('message') or ''}".strip()[:160] or text[:160]
+        message = err.get("message") or ""
+        quota = re.search(r"metric: \S*?(\w+), limit: \d+", message)  # which limit was hit; the message starts with generic help
+        return f"{err.get('status') or err.get('type') or ''} {quota[0] if quota else message}".strip()[:160] or text[:160]
     except (ValueError, AttributeError):
         return " ".join(text.split())[:160]
 

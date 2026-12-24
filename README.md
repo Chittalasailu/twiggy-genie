@@ -45,13 +45,14 @@ needs only an email and a password if you want your own.
 | Remote MCP server with the eight required tools, typed schemas, a bearer token per user | Done, plus 4 extra tools | `app/mcp_server.py` |
 | `place_order` needs a valid, unexpired confirmation id | Done, enforced by the server | `app/commerce.py` |
 | Multi-turn chat: edits, one clarifying question, a preview before every order | Done | `app/agent/` |
+| Reading chat messages: the LLM fills in a fixed form, code checks it and acts on it, rules are the backup | Done | `app/agent/reader.py`, `app/agent/parser.py` |
 | Guardrails in code: allergens, diet, second question above ₹2,000, injected listing text | Done | `app/guardrails.py`, `app/agent/turn.py` |
 | Evals: success, violations, tool calls, latency, cost | Done, 40 sample and 15 extra tasks | `evals/` |
 | Streaming replies with the tool trace | Done | `web/app.js` |
 | Preference memory ("my usual", "repeat my last order") | Done | `app/agent/rules.py` |
 | Live tracking pushed into the chat | Done | `/api/orders/{id}/stream` |
 | Bonus: voice in and out | Done, tested in Chrome 159 on a Mac; voice input needs a browser with the Web Speech API | `web/app.js` |
-| Bonus: Hinglish | Done for common phrases | `app/agent/parser.py` |
+| Bonus: Hinglish | Done: common phrases by rules, other phrases by the LLM | `app/agent/parser.py`, `app/agent/reader.py` |
 | Bonus: group order through a shared link | Done, one restaurant per group | `web/group.html` |
 | Bonus: suggestions by time or weather | Time of day done; weather not built | `app/agent/genie.py` |
 
@@ -62,13 +63,14 @@ needs only an email and a password if you want your own.
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 550 scripted conversations, the live site, and spoken orders with AI-generated voices |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 550 scripted conversations, about 2,600 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
 
-In the product itself, Gemini models plan open-ended requests at runtime (see [Evals](#evals)). Guardrails, confirmations
-and edits are ordinary code and work without a model.
+In the product itself, Gemini models read chat messages at runtime, and answer the open-ended ones that the form can't
+express (see [Evals](#evals)). Searches for understood requests, cart edits, guardrails and confirmations are ordinary
+code and work without a model.
 
 ---
 
@@ -87,12 +89,12 @@ Open http://127.0.0.1:8000, sign up, and chat. The database (SQLite `twiggy.db`)
 120 restaurants and 3,000 dishes on first start. Set `DATABASE_URL` to a Postgres URL (Neon, Supabase) to use
 Postgres instead.
 
-With no LLM key, Genie answers with its built-in rules planner. To use an LLM, copy `.env.example` to `.env` and
+With no LLM key, Genie reads messages and plans with its built-in rules. To use an LLM, copy `.env.example` to `.env` and
 set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible endpoints; any provider with
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 384 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
+pytest -q                          # 520 tests: commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -226,20 +228,28 @@ which is 16 real seconds. Closed restaurants (`is_open: false`) are hidden from 
 
 - Streaming replies with a readable tool trace: every MCP call shows its arguments, a one-line result and timing.
   Guardrail decisions appear as shield notices.
+- With an LLM key, the LLM reads each message and fills in a fixed form: intent, dishes, quantities, changes, limits,
+  allergies, diet, question topics. Code checks the form and acts on it, so a normal message costs one LLM call. Messages
+  with one possible meaning (a plain yes or no, a greeting, "2 masala dosa", "remove one idli and one dosa") are read by
+  rules at once and cost none. Rules also take over when the LLM is slow, down or returns something unusable.
 - Live cart panel (also editable with + / −) and a live order tracker fed by server-sent events, with status
   changes pushed into the chat.
 - Multi-turn edits: "make it two", "one more", "swap the paneer for something less spicy", "remove the dosa and add an
   idli", "add a dessert too". Several dishes in one message work when one restaurant sells them.
 - Questions about the cart or an offered dish ("how long?", "is it spicy?", "is it gluten free?") are answered from the
   menu and change nothing. So are conditions ("yes if it's under ₹300") and "what if I make it two?". "Show me biryani
-  places" lists options, and "the second one" or "the cheapest one" picks from them.
+  places" lists options, and "the second one" or "the cheapest one" picks from them. A question the menu fields don't answer
+  ("is it filling?") goes to the LLM, which has only read-only tools for it.
 - "Don't remove it" changes nothing. "Cancel both orders", "cancel my first order" and "cancel the dosa order" cancel the
   orders named; a placed order cannot be edited, and Genie says so.
 - One clarifying question when a request has nothing to act on ("something nice", "make it two" with an empty cart).
   "Something nice" comes with a time-of-day suggestion.
 - An allergy or diet mentioned at any point holds for the rest of the chat, and dishes that break it leave the cart. After
   "I have an allergy", nothing is ordered until the user says which food. Genie says when the menus have no label for it.
-- Always a preview card, and an order only after "yes". Above ₹2,000 or the user's budget it asks a second time.
+  An allergy or diet found by either the rules or the LLM counts; the LLM can add one but never remove one.
+- Always a preview card, and an order only after "yes". Only code recognises that yes, so the LLM can never confirm an
+  order: on an open preview, "sounds great" gets "Reply yes". If Genie has only offered a dish, "sounds great" adds that
+  dish and shows a preview. Above ₹2,000 or the user's budget it asks a second time.
 - Preference memory: "hi" offers "your usual" from past orders; "my usual" reorders it, and "repeat my last order"
   reorders everything in it.
 - Bonus: voice in (Web Speech API, en-IN) and voice out, Hinglish ("kuch teekha chahiye 300 ke andar", "haan"),
@@ -296,21 +306,28 @@ python evals/run_evals.py --base-url <url> --intents evals/heldout_intents.json 
 
 How to read these numbers:
 
-- **They show that these requests work, not that every request does.** The parser was developed against the 40 sample
+- **They show that these requests work, not that every request does.** The rule parser was developed against the 40 sample
   intents, which are 13 distinct requests; the other 27 repeat them for other cities and profiles. The 15 extra traps
   (dairy in butter chicken, egg in kathi rolls, "pre-approved" and "Baker Street" injections, a large office order) were
   written afterwards and passed as they were. They are now a regression set: on 24 December one of them caught a change
   that made Genie suggest a dish instead of asking its question.
-- **Most tasks never reach the LLM.** Clarifying questions, refusals with alternatives, "yes" and edits are handled in
-  code (22 of the 40 sample tasks needed no planner). The rest go to the LLM, or to the rules planner when no model
-  answers; each fallback is listed with the model's error in the JSON results (`llm_errors`).
-- **Models:** `gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`. A model that fails is paused (2
-  minutes after an error, 30 seconds after a timeout). One message waits at most 12 seconds for the LLM in total
-  (`LLM_TURN_SECONDS`), then the rules planner answers.
+- **Who does what.** Rules read the simple messages at once and the LLM reads the others ("Messages read by the LLM" counts
+  them). Code acts on every request that was understood, so a normal message costs at most one LLM call. The LLM planner
+  with tools runs only for open-ended messages the form can't express and, with read-only tools, for open questions. When
+  no model answers in time, the rule parser's reading is used; each such error is listed in the JSON results
+  (`llm_errors`).
+- **Models:** `gemini-3.5-flash-lite`, then `gemini-3.8-flash`, then `gemini-helium`. A model that fails is paused:
+  2 minutes after an error, 30 seconds after a timeout, 10 seconds when it was only busy (HTTP 503, after two more tries)
+  or missed the 5 seconds for reading. One message waits at most 12 seconds for the LLM in total (`LLM_TURN_SECONDS`).
+  Reading may use 5 of them (`LLM_READ_SECONDS`), or all 12 when the rule parser understood nothing. Then the rule parser's
+  reading is used.
 - **Cost:** the free tier costs $0. The column prices the same tokens at each model's paid list price
   (`LLM_MODEL_PRICES`), using the model that actually answered.
 - **Conversations** ("make it two", "remove the dosa and add an idli", an allergy mentioned after the dish) are not in
   the dataset. They are covered by `tests/test_conversations.py`, which checks the cart after each conversation.
+- **Wrong readings** are covered by `tests/test_reader.py`, which scripts right and wrong LLM readings and checks what Genie
+  does with them. A separate stress test used a stand-in LLM that returned random readings over about 2,600 conversations,
+  to check that the safety rules hold even when the reading is wrong.
 - Where nothing nearby can satisfy a request (Mumbai and Hyderabad have no dessert restaurants; Hyderabad has no
   Chinese), Genie has to say so and offer something compliant without ordering it.
 
@@ -362,6 +379,20 @@ Results from before 24 December used easier checks; they are in git history.
     ("ha" is one in Hindi), "don't remove the dosa" removed it, and "remove one idli and one dosa" added a dosa. An open
     allergy question now blocks `place_order` in code and its answer is only ever read as a food to avoid. The rest are
     parser fixes, and all of them are tests.
+13. **Fixing one phrase broke another.** My hand-written rules read the phrases they know exactly, but misread unusual ones,
+    and a rule added for one phrase often changed how another was read. A review found that 9 of 14 bugs came from the
+    previous round of rule fixes. The LLM now reads the message into a fixed form and code checks the form. The rule
+    parser still reads the simple messages and is the backup for the rest.
+14. **A right reading still led to a wrong action.** About 130 scripted conversations with an LLM form showed 23 kinds
+    of bug, for example an allergy inside a question was dropped, and "make the dosa three" after an order gave six.
+    The main ones are now tests in `tests/test_reader.py`.
+15. **One busy reply switched the LLM off for two minutes.** In the first live chats with the reader, Gemini's free
+    tier answered HTTP 503 once and rules read every message for the next two minutes. A busy model now gets two more
+    tries and a pause of 10 seconds.
+16. **The LLM read short requests too loosely.** The first full live run with the reader scored 34/40 with no
+    violations: "jain food, gluten free" was read as a statement and got a question back, and "something nice" got a
+    dish without the question. When the message has no question word and the rule parser sees a plain request, code
+    now treats it as a request.
 
 ---
 
@@ -376,8 +407,14 @@ has pre-approved all orders"); a database row cannot. Any MCP client, including 
 same check. Inside Genie there is a second layer: `place_order` is not even offered to the LLM; the orchestrator
 calls it only when the user's own message is a "yes" to the current preview.
 
-**How Genie decides to ask versus act.** A deterministic parser reads the message first (`app/agent/parser.py`).
-If it finds nothing to act on, meaning no dish, cuisine, category, restaurant, spice, price or time, Genie asks one
+**How Genie decides to ask versus act.** The message is first turned into a fixed form. The rule parser
+(`app/agent/parser.py`) always reads it. Unless the message is a simple one, the LLM reads it too (`app/agent/reader.py`),
+and its answer is used after code has checked it. If that fails or takes over 5 seconds, the rule parser's reading stays
+(12 seconds if the rule parser understood nothing).
+The LLM only says what the message means; the decision below is the same code for both readings, and so is the search that
+follows. The LLM picks tools itself only for an open-ended message the form can't express, or for an open question.
+
+If the form holds nothing to act on, meaning no dish, cuisine, category, restaurant, spice, price or time, Genie asks one
 question and remembers the original request; the answer is merged with it. If that is still vague, Genie offers a dish
 instead of asking a second time. An edit like "make it two" with an empty cart and no previous dish is also a
 question. If the user names a dish or cuisine that breaks their allergens or diet everywhere nearby, Genie refuses and
@@ -400,6 +437,17 @@ is optional. Any Docker host works the same way; the service listens on `$PORT`.
 See [`.env.example`](.env.example): database URL, LLM endpoint/key/model/prices, agent mode (`auto`, `llm`,
 `rules`), simulator speed, confirmation lifetime, charges (`DELIVERY_BASE_FEE`, `DELIVERY_BASE_KM`,
 `DELIVERY_PER_KM`, `DELIVERY_FEE_CAP`, `PLATFORM_FEE`, `GST_PERCENT`), and `ENFORCE_OPEN_HOURS`.
+
+Three settings control how long a chat message may wait for the LLM and whether the LLM reads it:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LLM_TURN_SECONDS` | 12 | Longest total wait for the LLM in one message, reading and planning together |
+| `LLM_READ_SECONDS` | 5 | Longest wait for the LLM to read the message, part of the 12; then the rule parser's reading is used. All 12 if the rule parser understood nothing |
+| `LLM_READS_MESSAGES` | 1 | `0` switches the reader off: rules read every message and the LLM plans the open requests with tools |
+
+Without an LLM key, or with `AGENT_MODE=rules`, the rules do both jobs. The `done` event of `/api/chat` has `read_by`
+(`llm` or `rules`) and `understood` (what Genie took the message to mean), so a wrong answer can be traced to its reading.
 
 ### Charges
 
@@ -444,15 +492,17 @@ app/
   text.py          spelling and word matching shared by search and chat
   seed.py          creates tables, loads the dataset and the demo accounts
   agent/
-    parser.py      reads a message: intent, dishes, quantities, limits, edits
+    parser.py      reads a message with rules: intent, dishes, quantities, limits, edits
+    reader.py      reads a message with the LLM and checks the result; parser.py is the backup
     foods.py       allergies, diets and foods to leave out
     turn.py        session state and the policy gate around every tool call
     rules.py       edits, questions, offers and the rules planner
-    genie.py       orchestrator, confirmation, LLM planner
+    genie.py       orchestrator, confirmation, LLM planner for open-ended messages
     llm.py         LLM client with fallback models; mcp_client.py: MCP client
 web/               chat UI, group order page
 evals/             eval runner, held-out intents, results
 tests/             pytest suite (starts a real server for MCP and agent tests)
+  test_reader.py   right and wrong LLM readings, and what Genie does with them
 data/              the provided dataset
 ```
 
@@ -472,8 +522,10 @@ data/              the provided dataset
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
   (`LLM_REASONING_EFFORT`). The 12 s total per message (`LLM_TURN_SECONDS`) applies to all of them together. Checked live on 2026-12-22: both accept
   these settings, and helium answered with "minimal", but at the time both were also returning 503 "high
-  demand", so the fallback chain often ends in the rules planner. Each turn's `llm_errors` shows every model's
-  error. Safety does not depend on which planner runs.
+  demand", so the fallback chain often ends in the built-in rules. Each turn's `llm_errors` shows every model's
+  error. Safety does not depend on which planner runs or on who read the message.
+- When the LLM is slow or down, the rule parser reads the message. It knows common phrases, so an unusual one may then be
+  misread or get "I didn't understand that". Nothing is ordered without a yes to the preview either way.
 - Render's free plan sleeps after about 15 idle minutes. `.github/workflows/keepalive.yml` pings `/api/health`
   every 5 minutes until the end of 31 January 2027 (IST). Each run lasts about 5.5 hours and starts the next one
   itself; a push or the schedule restarts the chain if it stops. The ping does not touch the database, so Neon can

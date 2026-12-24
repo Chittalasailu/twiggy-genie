@@ -219,3 +219,26 @@ def test_a_busy_model_gets_a_second_try(monkeypatch):
     monkeypatch.setattr(llm.httpx, "AsyncClient",
                         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
     assert _call().content == "hello" and len(calls) == 2
+
+
+def test_a_rate_limit_pauses_a_model_until_the_provider_says(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "LLM_COOLDOWN_SECONDS", 120.0)
+    monkeypatch.setattr(config, "LLM_MODEL", "limited")
+    monkeypatch.setattr(config, "LLM_FALLBACK_MODELS", ["unknown"])
+    message = ("You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: "
+               "https://ai.google.dev. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+               "limit: 15, model: limited\\nPlease retry in 27.4s.")
+
+    def handler(request):
+        if b'"limited"' in request.content:
+            return httpx.Response(429, json=[{"error": {"status": "RESOURCE_EXHAUSTED", "message": message}}])
+        return httpx.Response(404, json={"error": {"message": "no such model"}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    with pytest.raises(llm.LlmError, match="free_tier_requests, limit: 15"):
+        _call()
+    assert 25 < llm._model_paused_for("limited") <= 28.4 and llm._model_paused_for("unknown") > 110
