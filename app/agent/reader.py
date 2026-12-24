@@ -84,7 +84,7 @@ PROMPT = """You read messages sent to Genie, a food ordering assistant in India.
 misspelled or from speech recognition. Report what the LATEST message means by calling `understood` once. Do not answer the user.
 
 Intents:
-- order: wants food (a dish, cuisine, kind of food, budget, or just "something nice"). add: wants something on top of the cart.
+- order: wants food (a dish, cuisine, kind of food, budget, "jain food, gluten free"). "something nice" = order and no other field. add: wants something on top of the cart.
 - change: change the cart: quantity_changes, remove, or a swap (swap_out = dish that goes; the new one goes in dishes, cuisine,
   kind, dish_diet or swap_style). "make it two" = set_to 2. "one more" = change_by 1. "one less" = change_by -1.
   "remove one idli" = change_by -1; "remove the idli" = remove. Leave dish out when the user says "it"; use "all" for every dish.
@@ -97,7 +97,7 @@ Intents:
 - browse: wants to see what there is (dishes, restaurants, a menu) before choosing.
 - cancel_order: wants an order cancelled now. which_order = all, first, second, last, or the dish in it. Asking about cancelling
   is ask. "cancel the dosa" about one dish in the cart is change with remove.
-- limits_only: only states a diet, an allergy or something to avoid. usual: "my usual". other: none of these.
+- limits_only: only states a diet, an allergy or something to avoid, and asks for no food. usual: "my usual". other: none of these.
 
 Rules:
 - "don't remove it", "don't add anything" = other, with no changes.
@@ -113,6 +113,8 @@ _PLAIN = set("a an and the please pls i want get me order some make it more less
              "extra another both all each plate plates portion portions under below rs rupees veg spicy".split()
              ) | {word for number in _NUMBERS for word in number.split()}
 _NO = re.compile(r"(?:no|nope|nah|nahi|nahin|no thanks|not now|wait|stop|never ?mind|cancel)[\s.!]*")
+_ASKING = re.compile(r"\?|\b(?:what|which|how|is|are|does|do|can|could|will|would|should|if|when|where|why|who|show|list|see|menus?|options?|"
+                     r"any|have|suggest|tell|recommend|choices?|browse|wonder\w*|kya|kitn\w+|kaisa|dikha\w*)\b")
 _CANCEL_WORD = re.compile(r"\bcan[cs](?:el|le)|\bscrap\b|\bdon'?t (?:send|deliver)|\bcall (?:\w+ ){0,3}off\b|\bmat bhej|\brok (?:do|lo)|\bradd\b")
 
 
@@ -148,6 +150,9 @@ async def read(rules: Parsed, context: dict, history: list[dict], seconds: float
 def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     """The checked reading. `seen` holds the words of the message and of what is on screen, None if they can't be compared."""
     intent = form["intent"]
+    plain_request = rules.has_request and not (rules.asks or rules.browse or rules.is_edit or _ASKING.search(rules.text.lower()))
+    if (intent == "limits_only" and rules.order_words) or (intent in ("ask", "browse") and plain_request):
+        intent = "order"  # "jain food, gluten free" and "a dessert under 150" ask for food, not for information
     asking = intent in ("ask", "browse")
     if (rules.hypothetical or rules.asks_cancel) and not asking:
         raise LlmError(f"read as {intent}, but it is a question")
@@ -156,6 +161,8 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     _read_limits(p, form, rules, asking)
     if intent != "limits_only":
         _read_food(p, form, rules, seen)
+    if intent in ("order", "other") and rules.order_words and rules.names_food and not (rules.keep or p.names_food or p.off_menu):
+        raise LlmError("the reading leaves out the food")
     p.quantity = p.quantity or _positive(form.get("quantity"))
     p.max_total, p.max_each = _positive(form.get("max_total")), _positive(form.get("max_per_dish"))
     p.max_eta = _positive(form.get("max_minutes"))
@@ -298,6 +305,8 @@ def _read_food(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -
         cuisines = FORM["function"]["parameters"]["properties"]["cuisine"]["enum"]
         p.cuisine = form["cuisine"] if form.get("cuisine") in cuisines else p.cuisine
         p.category = form["kind"] if form.get("kind") in CATEGORY_QUERY else p.category
+        if p.category == "meal" and not rules.category:  # any food is a meal: "something nice" still needs the question
+            p.category = None
     if form.get("restaurant") and _mentioned(str(form["restaurant"]), seen):
         p.restaurant_query = str(form["restaurant"]).lower()
     if form.get("not_restaurant"):

@@ -264,3 +264,16 @@ def test_a_guessed_allergy_does_not_answer_the_question(base_url, make_user, rea
 
 def test_make_it_zero_on_an_empty_cart_adds_nothing(base_url, make_user):
     assert not talk(base_url, make_user, ["masala dosa", "remove it", "make it zero"])[1]
+
+
+@pytest.mark.parametrize("message, form, outcome", [
+    ("jain food, gluten free", {"intent": "limits_only", "my_diet": "jain", "allergies": ["gluten"]}, "preview"),
+    ("a dessert under 150", {"intent": "ask", "kind": "dessert", "max_total": 150, "topics": ["price"]}, "preview"),
+    ("street food under 200, gluten free", {"intent": "browse", "cuisine": "Street Food", "max_total": 200, "allergies": ["gluten"]}, "preview"),
+    ("chinese food, I am allergic to milk", {"intent": "other", "allergies": ["milk"]}, "preview"),
+    ("any dessert under 150?", {"intent": "browse", "kind": "dessert", "max_total": 150}, "info"),
+    ("something nice", {"intent": "order", "kind": "meal"}, "clarify"), ("something nice", {"intent": "order", "recommend": True}, "clarify"),
+])
+def test_readings_the_live_evals_found(base_url, make_user, reads, message, form, outcome):
+    reads(form)
+    assert talk(base_url, make_user, [message])[0][0]["outcome"] == outcome
