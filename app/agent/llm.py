@@ -28,13 +28,19 @@ class LlmError(RuntimeError):
 
 
 class LlmTimeout(LlmError):
-    """The model was too slow, which says less about its next reply than an error does: shorter pause."""
+    """The model was too slow, which says less about its next reply than an error does: shorter pause.
+    `limit` is the time it had if that was cut short; missing a short limit says even less."""
+
+    def __init__(self, message: str, limit: Optional[float] = None):
+        super().__init__(message)
+        self.limit = limit
 
 
 # Model fallback plus a circuit breaker per model. Models are tried in order (LLM_MODEL, then
 # LLM_FALLBACK_MODELS). A model that fails (overloaded, rate-limited, unknown) is skipped for
-# LLM_COOLDOWN_SECONDS, or for LLM_TIMEOUT_COOLDOWN_SECONDS if it only timed out, so one bad model costs one slow call, not one per message. When every model is
-# paused or failing, LlmError reaches Genie, which answers with the rules planner.
+# LLM_COOLDOWN_SECONDS, or for LLM_TIMEOUT_COOLDOWN_SECONDS or less if it only timed out, so one bad model costs
+# one slow call, not one per message. When every model is paused or failing, LlmError reaches Genie, which goes on
+# with the rule parser and the rules planner.
 _paused_until: dict[str, float] = {}
 MIN_ATTEMPT_SECONDS = 1.0  # with less time left than this, don't start another model
 
@@ -59,7 +65,7 @@ def llm_paused_for() -> float:
 def _trip(model: str, exc: LlmError) -> None:
     pause = config.LLM_COOLDOWN_SECONDS
     if isinstance(exc, LlmTimeout):
-        pause = min(pause, config.LLM_TIMEOUT_COOLDOWN_SECONDS)
+        pause = min(pause, config.LLM_TIMEOUT_COOLDOWN_SECONDS, 2 * exc.limit if exc.limit else pause)
     _paused_until[model] = time.monotonic() + pause
 
 
@@ -113,7 +119,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
                 async with asyncio.timeout(left):
                     reply = await _stream_once(model, messages, tools, relay, tool_choice)
             except TimeoutError as exc:
-                raise LlmTimeout(f"no full reply within the {left:.0f}s left for this message") from exc
+                raise LlmTimeout(f"no full reply within the {left:.0f}s left for this message", left) from exc
             reply.skipped = errors
             return reply
         except LlmError as exc:

@@ -101,7 +101,7 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
         "blocked_calls": len(turn.blocked), "latency_ms": latency_ms, "input_tokens": turn.input_tokens,
         "output_tokens": turn.output_tokens,
         "cost_usd": round(turn.cost_usd, 6) if mode == "llm" else 0.0, "llm_models": turn.llm_models,
-        "llm_errors": turn.llm_errors, "read_by": "llm" if turn.p.by_llm else "rules", "understood": turn.p.summary(),
+        "llm_errors": turn.llm_errors, "llm_planned": turn.llm_planned, "read_by": "llm" if turn.p.by_llm else "rules", "understood": turn.p.summary(),
         "awaiting": (state.get("pending") or {}).get("stage"), "reply": reply,
     }
     await emit(summary)
@@ -344,11 +344,11 @@ async def allergy_answered(turn: Turn) -> bool:
 
 
 async def plan(turn: Turn, mode: str) -> None:
-    """New requests. The rules planner takes those with one right answer; the LLM takes the open-ended ones."""
+    """New requests. Once a message is understood, code acts on it; the LLM picks the tools for the open-ended ones."""
     p = turn.p
     exact = (p.items or p.wants_usual or p.wants_last_order or rules.too_many(turn)
              or (not p.restaurant_query and rules.missing_nearby(turn)))
-    if mode != "llm" or exact:
+    if mode != "llm" or exact or (config.LLM_READS_MESSAGES and p.has_request):
         await rules.plan_request(turn)
         return
     try:
@@ -945,6 +945,7 @@ async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
         left -= time.monotonic() - started
         model = reply.model or model
         turn.count(reply)
+        turn.llm_planned = True
         if not reply.tool_calls:
             if not reply.content and not turn.cart_changed:
                 raise LlmError("the model sent an empty answer")

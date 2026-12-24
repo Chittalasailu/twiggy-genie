@@ -220,6 +220,8 @@ def run_intent(client: httpx.Client, base: str, intent: dict) -> dict:
         "llm_fallback_turns": sum(any(e.get("type") == "notice" and "LLM unavailable" in e.get("message", "")
                                       for e in t["events"]) for t in turns),
         "llm_models": sorted({m for d in done_events for m in d.get("llm_models", [])}),
+        "llm_read_turns": sum(d.get("read_by") == "llm" for d in done_events),
+        "llm_planned": any(d.get("llm_planned") for d in done_events),
         # every model failure in the task, including ones where another model then answered
         "llm_errors": [e[:300] for d in done_events for e in d.get("llm_errors", [])],
         "replies": [t["text"] for t in turns],
@@ -301,8 +303,9 @@ def main() -> int:
         "checks": {k: f"{check_pass[k]}/{check_totals[k]}" for k in sorted(check_totals)},
         "llm_fallback_turns": sum(r.get("llm_fallback_turns", 0) for r in results),
         # tasks where the LLM planned at least one turn, and of those, tasks with no rules fallback at all
-        "llm_planned_tasks": sum(bool(r.get("llm_models")) for r in results),
-        "llm_only_tasks": sum(bool(r.get("llm_models")) and not r.get("llm_fallback_turns") for r in results),
+        "llm_read_turns": sum(r.get("llm_read_turns", 0) for r in results),
+        "llm_planned_tasks": sum(bool(r.get("llm_planned")) for r in results),
+        "llm_only_tasks": sum(bool(r.get("llm_planned")) and not r.get("llm_fallback_turns") for r in results),
         "llm_models": dict(Counter(m for r in results for m in r.get("llm_models", []))),
     }
     out_dir = Path(args.out)
@@ -314,7 +317,7 @@ def main() -> int:
              "| metric | value |", "|---|---|"]
     for k in ("task_success", "task_success_rate", "constraint_violations", "tasks_with_violations", "crashed",
               "avg_tool_calls_per_task", "guardrail_blocks", "avg_latency_ms_per_task", "total_cost_usd",
-              "llm_fallback_turns", "llm_planned_tasks", "llm_only_tasks"):
+              "llm_fallback_turns", "llm_read_turns", "llm_planned_tasks", "llm_only_tasks"):
         lines.append(f"| {k} | {summary[k]} |")
     lines.append(f"| latency per turn p50 / p95 | {summary['latency_ms_per_turn']['p50']} / {summary['latency_ms_per_turn']['p95']} ms |")
     if summary["llm_models"]:
@@ -323,7 +326,7 @@ def main() -> int:
     lines += ["", "| # | request | outcomes | planner | tools | ms | result |", "|---|---|---|---|---|---|---|"]
     for r in results:
         planner = ("rules fallback" if r.get("llm_fallback_turns") else
-                   "llm (" + ", ".join(r["llm_models"]) + ")" if r.get("llm_models") else "code (no planner)")
+                   "llm (" + ", ".join(r["llm_models"]) + ")" if r.get("llm_planned") else "code (no planner)")
         lines.append(f"| {r['id']} | {r['text']} | {' → '.join(map(str, r['outcomes']))} | {planner} | {r['tool_calls']} | "
                      f"{r['latency_ms_task']} | {'pass' if r['success'] else 'FAIL ' + '; '.join(r['violations'] or [k for k, v in r['checks'].items() if not v])} |")
     (out_dir / f"{stem}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

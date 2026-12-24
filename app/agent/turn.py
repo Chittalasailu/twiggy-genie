@@ -70,6 +70,7 @@ class Turn:
         self.input_tokens = 0
         self.output_tokens = 0
         self.cost_usd = 0.0
+        self.llm_planned = False  # the LLM used the Twiggy tools in this turn
         self.llm_models: list[str] = []  # models that answered this turn, in order
         self.llm_errors: list[str] = []  # models that failed this turn, with the provider's error
         self.blocked: list[str] = []

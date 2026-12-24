@@ -105,3 +105,9 @@ def test_the_answer_to_genies_question_comes_with_the_question(base_url, make_us
     forms = reads({"intent": "order"}, {"intent": "order", "cuisine": "South Indian", "quantity": 2})
     outs, cart, _ = talk(base_url, make_user, ["fix me up with nice grub for two", "the southern kind"])
     assert outs[0]["outcome"] == "clarify" and list(cart.values()) == [2] and not forms
+
+
+def test_a_message_the_llm_understood_needs_no_second_llm_call(base_url, make_user, reads):
+    reads({"intent": "order", "cuisine": "South Indian", "max_total": 400})
+    outs, cart, _ = talk(base_url, make_user, ["fancy some proper southern grub, four hundred tops"])
+    assert cart and not outs[0]["llm_errors"] and not outs[0]["llm_planned"]
