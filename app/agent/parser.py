@@ -228,8 +228,30 @@ def _normalise(raw: str) -> str:
     t = re.sub(r"\b(?:rs\.|inr\b|rupees?\b|rupaye\b)", " rs ", t)
     t = re.sub(r"(\d),(\d{3})\b", r"\1\2", t)
     t = re.sub(r"\b(\d+(?:\.\d+)?)k\b", lambda m: str(int(float(m.group(1)) * 1000)), t)
-    t = re.sub(r"\b(one|two|three|four|five|six|seven|eight|nine)\s+hundred\b", lambda m: str(_NUMBERS[m.group(1)] * 100), t)
+    t = _read_heard_numbers(t)
+    t = re.sub(rf"\b(?:{_DIGIT})\s+(?:hundred|sau)\b", lambda m: str(_hundreds(m.group(1))), t)
+    t = re.sub(r"\b(dedh|dhai)\s+sau\b", lambda m: {"dedh": "150", "dhai": "250"}[m.group(1)], t)
+    t = re.sub(rf"\b(under|below|within|less than|up ?to|max)\s+(?:{_DIGIT})\s+fifty\b",
+               lambda m: f"{m.group(1)} {_hundreds(m.group(2)) + 50}", t)
     return " " + re.sub(r"\s+", " ", t).strip() + " "
+
+
+_DIGIT = r"([1-9]|one|two|three|four|five|six|seven|eight|nine|ek|do|teen|char|chaar|paanch|panch)"
+
+
+def _hundreds(digit: str) -> int:
+    return 100 * {"do": 2, "panch": 5, **{str(n): n for n in range(1, 10)}, **_NUMBERS}[digit]
+
+
+def _read_heard_numbers(t: str) -> str:
+    """Speech recognition writes "two" as "to", "too" or "tu", "four" as "for", and "teen sau" as "3 sal"."""
+    t = re.sub(r"\b(make (?:it|that|them|both)|give me|i want|get me) (?:to|too|tu)(?=\s*(?:please)?[\s.!]*$)", r"\1 two", t)
+    t = re.sub(r"\b(make (?:it|that|them|both)) for(?=\s*(?:please)?[\s.!]*$)", r"\1 four", t)
+    t = re.sub(r"\b(?:to|too|tu) more\b", "two more", t)
+    t = re.sub(r"\b([1-9]) (?:sal|saal|so|saw)(?= (?:ke andar|tak|se kam|ke neeche)\b)", r"\1 sau", t)
+    counted = re.compile(r"(^\s*|\b(?:add|order|get|give me|get me|i want|and|have) )(?:to|too|tu) (?=([a-z]+))")
+    dish_words = catalog().by_stem
+    return counted.sub(lambda m: f"{m.group(1)}two " if stem(m.group(2)) in dish_words else m.group(0), t)
 
 
 def _num(token: str) -> int:

@@ -74,6 +74,12 @@ def test_cancel_everything_empties_the_cart(base_url, make_user, messages, statu
 @pytest.mark.parametrize("messages, cart", [
     (["masala dosa", "make the dosa three"], {"Masala Dosa": 3}),
     (["masala dosa", "one more"], {"Masala Dosa": 2}),
+    (["masala dosa", "make it to"], {"Masala Dosa": 2}),  # how speech recognition writes "make it two"
+    (["Tu masala dosa"], {"Masala Dosa": 2}),
+    (["masala dosa", "add to more"], {"Masala Dosa": 3}),
+    (["masala dosa", "make it for"], {"Masala Dosa": 4}),
+    (["masala dosa", "and to idli"], {"Masala Dosa": 1, "Idli Sambar": 2}),
+    (["masala dosa", "add an idli to my order"], {"Masala Dosa": 1, "Idli Sambar": 1}),
     (["masala dosa for two", "double it"], {"Masala Dosa": 4}),
     (["3 masala dosa", "actually just one"], {"Masala Dosa": 1}),
     (["3 masala dosa", "remove one dosa"], {"Masala Dosa": 2}),
