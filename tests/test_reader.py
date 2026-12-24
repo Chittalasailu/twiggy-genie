@@ -471,3 +471,9 @@ def test_an_allergy_after_a_denied_one_still_counts():
     assert not parse("I don't have a peanut allergy").allergens and parse("I have a peanut allergy").allergens == ["peanut"]
     assert parse("masala dosa, I don't have any allergies").dish_query == "masala dosa"
     assert parse("I have an allergy").allergy_unclear and not parse("I don't have allergies").allergy_unclear
+
+
+@pytest.mark.parametrize("message", ["price of masala dosa", "masala dosa price", "masala dosa ka rate", "masala dosa spice level", "dosa places near me"])
+def test_the_rules_answer_a_price_question_without_adding_it(base_url, make_user, message):
+    outs, cart, _ = talk(base_url, make_user, [message])
+    assert not cart and "Masala Dosa" in outs[0]["reply"] and parse("masala dosa low price").has_request and not parse("masala dosa low price").question

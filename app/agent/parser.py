@@ -75,7 +75,11 @@ _DONT_CHANGE = re.compile(
 _DONT_CANCEL = re.compile(r"\b(don'?t|do not|never|not)\s+(?:\w+\s+){0,2}cancel|\bcancel\s+(mat|nahi|nahin)\b")
 
 _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+)*(?:what|what'?s|whats|how|is|are|was|does|do "
-                       r"you|do they|did|(?:first |just )?tell me (?:the|what|how|if|whether|about|more)|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b")
+                       r"you|do they|did|(?:first |just )?tell me (?:the|what|how|if|whether|about|more)|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b"
+                       # "price of masala dosa", "masala dosa ka rate", "dosa places near me"
+                       r"|^(?:the )?(?:price|cost|rate|spice level) (?:of|for) (?!\d)|\bk[aie] (?:price|rate|daam)(?: batao)?$"
+                       r"|(?<!low )(?<!best )(?<!good )(?<!cheap )\b(?:price|cost|rate|spice level)$"
+                       r"|^(?!.*\b(?:from|order|get|want|need)\b).*\b(?:places|restaurants)(?: near(?: ?by| me))?$")
 _POLITE_REQUEST = re.compile(r"^(?:please )?(?:can|could|would|will) (?:you|we)\b|^(?:can|could|may) i (?:get|have|order)\b")
 _OPTION = re.compile(r"\b(?:the )?(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|place|restaurant|dish)\b"
                      r"|^(?:the )?(first|1st|second|2nd|third|3rd|last)$|\b(?:option|number)\s+([1-5])\b")
@@ -399,8 +403,8 @@ def _read_question(p: Parsed, s: str) -> None:
     about_order = {
         "eta": rf"\bhow (long|soon)\b|\bhow much time\b|\bwhen will\b|\beta\b|\bkitn[ai] (time|der)\b|\bkab tak\b|"
                rf"\b(get|have) {_THIS} in \d+",
-        "price": r"\bhow much\b(?! time)|\btotal\b|\bprice\b|\bcosts?\b|\bwhy\b.*\b(?:expensive|costly|much)\b|\bkitn[aei] (ka|ke|ki|hua|hoga|paisa)\b|\bbill\b",
-        "spice": rf"\bhow (spicy|hot)\b|^(is|are) [\w ]+ (spicy|hot|mild)\s*\?|\b(is|are) {_THIS}( \w+)? (spicy|hot|mild)\b",
+        "price": r"\bhow much\b(?! time)|\btotal\b|\bprice\b|\bcosts?\b|\brate\b|\bdaam\b|\bwhy\b.*\b(?:expensive|costly|much)\b|\bkitn[aei] (ka|ke|ki|hua|hoga|paisa)\b|\bbill\b",
+        "spice": rf"\bhow (spicy|hot)\b|\bspice level\b|^(is|are) [\w ]+ (spicy|hot|mild)\s*\?|\b(is|are) {_THIS}( \w+)? (spicy|hot|mild)\b",
         "contents": rf"\bwhat'?s in (it|this|that)\b|\bi[ns]me(in)?\b.*\bhai\b|\bingredients?\b|\b(does|do) {_THIS} (have|contain)\b|\ballergens?\b|"
                     rf"\b(is|are) there (any )?[\w ]+ in (it|this|that|them|the)\b|"
                     rf"\b(is|are) {_THIS} ([\w-]+[- ]free|safe|ok|okay|healthy|veg|non[- ]?veg|vegetarian|vegan|jain)\b|\bis (that|this|it) ok\b",
@@ -411,7 +415,7 @@ def _read_question(p: Parsed, s: str) -> None:
     if not p.asks and not p.wants_cart and not p.wants_track:
         p.browse = bool(re.search(r"\b(do (you|they) (have|sell|serve)|have you got|is there|are there|any|anything|which|"
                                   r"what (else|all|are|do you have|dishes|restaurants|is available|options)|what'?s (good|available|there)|"
-                                  r"what else)\b", s)) and not re.search(r"\bcheaper\b", s)
+                                  r"what else|places|restaurants)\b", s)) and not re.search(r"\bcheaper\b", s)
         p.wants_menu = "menu" in s or "what else" in s
 
 
