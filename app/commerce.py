@@ -124,12 +124,12 @@ def charges_for(item_total: int, dist_km: float) -> ChargesOut:
                       payable=item_total + delivery + config.PLATFORM_FEE + gst)
 
 
-def _distance(user: User, r: Restaurant) -> float:
+def distance_km(user: User, r: Restaurant) -> float:
     return road_km(user.lat, user.lng, r.lat, r.lng)
 
 
 def restaurant_out(user: User, r: Restaurant) -> RestaurantOut:
-    dist = _distance(user, r)
+    dist = distance_km(user, r)
     desc, flagged = sanitize_listing_text(r.description)
     by_schedule, hours_note = schedule_status(r)
     return RestaurantOut(
@@ -257,7 +257,7 @@ def search_restaurants(
             continue
         if min_rating is not None and r.rating < min_rating:
             continue
-        dist = _distance(user, r)
+        dist = distance_km(user, r)
         if dist > config.MAX_DELIVERY_KM:
             continue
         # "biryani" asks for the dish, not for everything sold at "Biryani Express"; "biryani express" is the place.
@@ -356,7 +356,7 @@ def get_menu(db: Session, user: User, restaurant_id: str) -> MenuOut:
     )
     if r is None:
         raise CommerceError("RESTAURANT_NOT_FOUND", f"No restaurant with id {restaurant_id}", 404)
-    dist = _distance(user, r)
+    dist = distance_km(user, r)
     out = restaurant_out(user, r)
     can_order = out.is_open and dist <= config.MAX_DELIVERY_KM
     note = ""
@@ -395,7 +395,7 @@ def _ensure_orderable(db: Session, user: User, r: Restaurant) -> None:
     if not _restaurant_open(r):
         raise CommerceError("RESTAURANT_CLOSED", f"{r.name} is closed and cannot take orders right now.",
                             restaurant_id=r.id)
-    if r.city != user.city or _distance(user, r) > config.MAX_DELIVERY_KM:
+    if r.city != user.city or distance_km(user, r) > config.MAX_DELIVERY_KM:
         raise CommerceError("OUT_OF_DELIVERY_AREA", f"{r.name} ({r.city}) does not deliver to your address in {user.city}.",
                             restaurant_id=r.id)
 
@@ -422,7 +422,7 @@ def cart_out(db: Session, user: User, cart: Optional[Cart] = None) -> CartOut:
     total = sum(x.line_total for x in lines)
     eta = charges = None
     if r is not None:
-        dist = _distance(user, r)
+        dist = distance_km(user, r)
         eta = eta_minutes(max(i.dish.prep_minutes for i in cart.items), dist)
         charges = charges_for(total, dist)
     # The budget and the ₹2,000 rule compare with the item total; fees and GST are shown in `charges`.
@@ -606,7 +606,7 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
     ).rowcount
     if claimed != 1:
         raise CommerceError("CONFIRMATION_USED", "This confirmation id was already used.", 409)
-    dist = _distance(user, r)
+    dist = distance_km(user, r)
     prep = max(i.dish.prep_minutes for i in cart.items)
     order = Order(
         id=order_id, user_id=user.id, restaurant_id=r.id, confirmation_id=conf.id, items=conf.items,

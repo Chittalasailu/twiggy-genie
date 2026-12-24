@@ -22,18 +22,16 @@ _DIET_ALIASES = {
 }
 
 _ALLERGEN_ALIASES = {
-    "dairy": ["dairy"], "milk": ["dairy"], "lactose": ["dairy"], "cheese": ["dairy"], "paneer": ["dairy"],
-    "ghee": ["dairy"], "butter": ["dairy"], "cream": ["dairy"],
-    "gluten": ["gluten"], "wheat": ["gluten"], "maida": ["gluten"],
-    "soy": ["soy"], "soya": ["soy"], "soybean": ["soy"], "tofu": ["soy"],
-    "peanut": ["peanut"], "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"],
-    "tree_nut": ["tree_nut"], "tree nut": ["tree_nut"], "tree nuts": ["tree_nut"], "treenut": ["tree_nut"],
-    "cashew": ["tree_nut"], "cashews": ["tree_nut"], "almond": ["tree_nut"], "almonds": ["tree_nut"],
-    "pistachio": ["tree_nut"], "pistachios": ["tree_nut"], "walnut": ["tree_nut"], "walnuts": ["tree_nut"], "kaju": ["tree_nut"], "badam": ["tree_nut"],
-    "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],
-    "egg": ["egg"], "eggs": ["egg"], "anda": ["egg"],
-    "shellfish": ["shellfish"], "prawn": ["shellfish"], "prawns": ["shellfish"], "shrimp": ["shellfish"],
-    "crab": ["shellfish"], "lobster": ["shellfish"], "seafood": ["shellfish"],
+    alias: allergens for allergens, aliases in {
+        ("dairy",): "dairy milk lactose cheese paneer ghee butter cream curd dahi yogurt yoghurt doodh dudh",
+        ("gluten",): "gluten wheat maida",
+        ("soy",): "soy soya soybean tofu",
+        ("peanut",): "peanut groundnut moongfali mungfali moongphali mungphali",
+        ("tree_nut",): "tree_nut treenut cashew almond pistachio walnut kaju badam",
+        ("peanut", "tree_nut"): "nut",
+        ("egg",): "egg anda",
+        ("shellfish",): "shellfish prawn shrimp jhinga crab lobster seafood",
+    }.items() for alias in aliases.split()
 }
 
 # Safety net: if a dish name says it, treat the allergen as present even if the label forgot it.
@@ -57,9 +55,8 @@ def normalize_diet(value: str) -> str:
 def normalize_allergens(values: Iterable[str] | None) -> list[str]:
     out: list[str] = []
     for raw in values or []:
-        key = str(raw).strip().lower().replace("-", " ")
-        mapped = (_ALLERGEN_ALIASES.get(key) or _ALLERGEN_ALIASES.get(key.replace(" ", "_"))
-                  or _ALLERGEN_ALIASES.get(key.replace("_", " ")))
+        key = re.sub(r"[-\s]+", "_", str(raw).strip().lower())
+        mapped = _ALLERGEN_ALIASES.get(key) or _ALLERGEN_ALIASES.get(key.removesuffix("s"))
         if mapped is None:
             raise ValueError(f"unknown allergen '{raw}'; use any of {', '.join(ALLERGENS)}")
         for a in mapped:
@@ -98,13 +95,14 @@ def check_dish(dish, diet: str, allergens: Iterable[str]) -> list[dict]:
         if diet == "jain" and dish.veg_type == "veg":
             msg = f"{dish.name} is vegetarian but not Jain-friendly"
         else:
-            msg = f"{dish.name} is {dish.veg_type}, which breaks a {diet_label(diet)} diet"
+            kind = "contains egg" if dish.veg_type == "egg" else "is non-vegetarian"
+            msg = f"{dish.name} {kind}, which breaks a {diet_label(diet)} diet"
         problems.append({"code": "DIET_CONFLICT", "message": msg})
     hits = sorted(set(dish_allergens(dish.name, dish.allergens)) & set(allergens))
     if hits:
         problems.append({
             "code": "ALLERGEN_CONFLICT",
-            "message": f"{dish.name} contains {', '.join(hits)}, which is on the allergen list",
+            "message": f"{dish.name} contains {', '.join(hits).replace('_', ' ')}, which is on the allergen list",
             "allergens": hits,
         })
     return problems

@@ -118,9 +118,9 @@ def test_parser_reads_constraints():
     assert p.quantity == 2 and p.dish_query == "chicken biryani"
     p = parse("swap the paneer for something less spicy")
     assert p.swap_target == "paneer" and p.less_spicy
-    assert parse("make it two").quantity_is_modifier
-    assert not parse("something nice").has_food_anchor
-    assert parse("jain food, gluten free").has_food_anchor
+    assert parse("make it two").qty_edit == ("set", 2, None)
+    assert not parse("something nice").has_request
+    assert parse("jain food, gluten free").has_request
     p = parse("kuch teekha chahiye 300 ke andar")
     assert p.spice == "hot" and p.max_total == 300
     assert parse("haan").affirm and parse("Yes please").affirm and not parse("yes but make it two").affirm
