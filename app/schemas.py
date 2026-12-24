@@ -175,7 +175,7 @@ class ProfileOut(BaseModel):
 # ---- request bodies (REST)
 
 class SignupIn(BaseModel):
-    email: str
+    email: str = Field(max_length=254)
     password: str = Field(min_length=8, max_length=200)
     name: str = Field(default="", max_length=120)
     city: str = "Bengaluru"
@@ -205,7 +205,7 @@ class ProfileIn(BaseModel):
 
 class EvalTokenIn(BaseModel):
     diet: str = "nonveg"
-    allergens: list[str] = Field(default_factory=list)
+    allergens: Optional[list[str]] = None
     city: str = "Bengaluru"
     budget: int = Field(default=500, ge=1, le=100000)
 

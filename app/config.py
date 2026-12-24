@@ -57,7 +57,6 @@ PLATFORM_FEE = int(os.getenv("PLATFORM_FEE", "5"))
 GST_PERCENT = float(os.getenv("GST_PERCENT", "5"))                # GST on restaurant food in India
 MAX_DELIVERY_KM = float(os.getenv("MAX_DELIVERY_KM", "20"))
 ENFORCE_OPEN_HOURS = _bool("ENFORCE_OPEN_HOURS", False)
-DEFAULT_BUDGET = int(os.getenv("DEFAULT_BUDGET", "500"))
 
 # ETA model: road distance = straight line * ROAD_FACTOR, rider speed in km/h.
 ROAD_FACTOR = float(os.getenv("ROAD_FACTOR", "1.3"))
@@ -69,6 +68,7 @@ SIM_SECONDS_PER_MINUTE = float(os.getenv("SIM_SECONDS_PER_MINUTE", "2"))
 # Auth
 TOKEN_TTL_DAYS = int(os.getenv("TOKEN_TTL_DAYS", "30"))
 EVAL_TOKEN_ENABLED = _bool("EVAL_TOKEN_ENABLED", True)
+DEMO_LOGINS = _bool("DEMO_LOGINS", True)  # create the test accounts listed in the README
 
 # LLM (any OpenAI-compatible chat completions endpoint: Groq, Gemini, OpenRouter, ...)
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")

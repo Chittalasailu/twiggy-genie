@@ -7,7 +7,9 @@ from sqlalchemy import func, inspect, select, text
 
 from . import config
 from .db import Base, engine, session_scope
-from .models import Dish, Restaurant
+from .geo import CITY_CENTERS
+from .models import Dish, Restaurant, User
+from .security import hash_password, new_id
 
 
 # Columns added after the first deploy. create_all() makes new tables but never alters existing ones.
@@ -18,6 +20,8 @@ def init_db() -> None:
     Base.metadata.create_all(engine)
     add_missing_columns()
     seed_catalog()
+    if config.DEMO_LOGINS:
+        seed_demo_logins()
 
 
 def add_missing_columns() -> list[str]:
@@ -49,6 +53,24 @@ def seed_catalog() -> int:
             price=int(d["price"]), prep_minutes=int(d["prep_minutes"]), rating=float(d["rating"]),
         ) for d in dishes)
         return len(restaurants)
+
+
+# Public test accounts (listed in the README) so the web app can be tried without signing up.
+DEMO_PASSWORD = "twiggy-demo-2026"
+_DEMO_USERS = [
+    dict(email="demo.veg@twiggy.example", name="Asha", diet="veg", allergens=["peanut"], budget=500, city="Bengaluru",
+         address_line="12 MG Road, Bengaluru"),
+    dict(email="demo.nonveg@twiggy.example", name="Rohan", diet="nonveg", allergens=[], budget=1000, city="Mumbai",
+         address_line="4 Marine Drive, Mumbai"),
+]
+
+
+def seed_demo_logins() -> None:
+    with session_scope() as db:
+        for u in _DEMO_USERS:
+            if db.scalar(select(User.id).where(User.email == u["email"])) is None:
+                lat, lng = CITY_CENTERS[u["city"]]
+                db.add(User(id=new_id("usr"), password_hash=hash_password(DEMO_PASSWORD), lat=lat, lng=lng, **u))
 
 
 if __name__ == "__main__":

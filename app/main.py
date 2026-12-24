@@ -11,11 +11,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Route
 
 from . import config
 from .api import error_response, router
-from .commerce import CommerceError, sync_active_orders
+from .commerce import CommerceError, orders_in_progress, sync_active_orders
 from .db import session_scope
 from .mcp_server import mcp, mcp_asgi_app
 from .seed import init_db
@@ -25,14 +26,18 @@ log = logging.getLogger("twiggy")
 
 async def _simulator_loop() -> None:
     """Moves active orders along their lifecycle so status changes are persisted even if nobody polls."""
+    def tick():
+        with session_scope() as db:
+            return sync_active_orders(db)
+
+    first = True  # orders may be left over from before a restart
     while True:
-        try:
-            def tick():
-                with session_scope() as db:
-                    return sync_active_orders(db)
-            await anyio.to_thread.run_sync(tick)
-        except Exception:  # pragma: no cover - keep ticking
-            log.exception("simulator tick failed")
+        if first or orders_in_progress():
+            try:
+                await anyio.to_thread.run_sync(tick)
+                first = False
+            except Exception:  # pragma: no cover - keep ticking
+                log.exception("simulator tick failed")
         await asyncio.sleep(2)
 
 
@@ -70,6 +75,11 @@ def create_app() -> FastAPI:
             "error": "INVALID_INPUT",
             "message": "; ".join(f"{'.'.join(str(x) for x in e['loc'][1:])}: {e['msg']}" for e in exc.errors()),
         })
+
+    @app.exception_handler(SQLAlchemyError)
+    async def _database_error(_: Request, exc: SQLAlchemyError):
+        log.error("database error", exc_info=exc)
+        return JSONResponse(status_code=503, content={"error": "TEMPORARY_ERROR", "message": "Something went wrong. Try again."})
 
     app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")
     return app

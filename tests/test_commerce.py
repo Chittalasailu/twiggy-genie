@@ -283,3 +283,45 @@ def test_missing_columns_are_added_to_an_old_database(tmp_path):
     finally:
         seed.engine = real
     assert "charges" in {c["name"] for c in inspect(old).get_columns("orders")}
+
+
+@pytest.mark.parametrize("city, query", [("Hyderabad", "veg biryani"), ("Chennai", "veg curry"), ("Bengaluru", "veg roll")])
+def test_a_veg_query_never_returns_meat(db, city, query):
+    out = commerce.search_restaurants(db, user(db, city=city), query=query, limit=25)
+    assert all(d.veg_type == "veg" for r in out.restaurants for d in r.matching_dishes)
+    out = commerce.search_restaurants(db, user(db, city=city), query="non-veg", limit=25)
+    assert out.restaurants and all(d.veg_type != "veg" for r in out.restaurants for d in r.matching_dishes)
+
+
+def test_price_sort_shows_the_cheapest_dishes(db):
+    out = commerce.search_restaurants(db, user(db), cuisine="South Indian", sort_by="price", limit=25)
+    for r in out.restaurants:
+        allowed = [d.price for d in commerce.get_menu(db, user(db), r.id).dishes]
+        assert r.matching_dishes[0].price == min(allowed)
+    firsts = [r.matching_dishes[0].price for r in out.restaurants]
+    assert firsts == sorted(firsts)
+
+
+@pytest.mark.parametrize("a, b", [("noodle", "noodles"), ("chicken biriyani", "chicken biryani"), ("brownies", "brownie"),
+                                  ("idly", "idli"), ("golgappa", "pani puri")])
+def test_plurals_and_spellings_find_the_same_dishes(db, a, b):
+    for city in ("Mumbai", "Delhi", "Chennai", "Bengaluru", "Pune", "Hyderabad"):
+        u = user(db, city=city)
+        found = [commerce.search_restaurants(db, u, query=q, limit=25).total_restaurants for q in (a, b)]
+        assert found[0] == found[1]
+
+
+def test_an_empty_order_id_is_not_the_latest_order(db):
+    u = user(db)
+    commerce.add_to_cart(db, u, "D0001")
+    commerce.place_order(db, u, commerce.preview_order(db, u).confirmation_id)
+    with pytest.raises(CommerceError) as e:
+        commerce.cancel_order(db, u, "")
+    assert e.value.code == "ORDER_NOT_FOUND"
+
+
+def test_cart_warns_when_the_profile_changed(db):
+    u = user(db)
+    commerce.add_to_cart(db, u, "D0010")  # contains peanut
+    u.allergens = ["peanut"]
+    assert any("peanut" in w for w in commerce.cart_out(db, u).warnings)

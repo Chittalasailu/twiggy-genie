@@ -47,9 +47,7 @@ _NAME_KEYWORDS = {
 }
 
 
-def normalize_diet(value: str | None) -> str:
-    if not value:
-        return "nonveg"
+def normalize_diet(value: str) -> str:
     key = str(value).strip().lower()
     if key not in _DIET_ALIASES:
         raise ValueError(f"diet must be one of {', '.join(DIETS)}")

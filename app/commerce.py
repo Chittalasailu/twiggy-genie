@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+import time as clock
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 from typing import Iterable, Optional
@@ -31,6 +32,7 @@ from .models import (
     CartItem,
     Confirmation,
     Dish,
+    GroupCart,
     Order,
     OrderEvent,
     Restaurant,
@@ -53,6 +55,7 @@ from .schemas import (
     TimelineEntry,
 )
 from .security import new_id
+from .text import fix_spelling, stem
 
 IST = timezone(timedelta(hours=5, minutes=30))
 STATUS_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
@@ -74,6 +77,16 @@ class CommerceError(Exception):
 
 
 # --------------------------------------------------------------------------- helpers
+
+def _lock(db: Session, user: User) -> None:
+    """Run this user's cart and order writes one at a time, until commit. Assistants often call tools in parallel.
+
+    A no-op UPDATE takes the row lock on Postgres and the write lock on SQLite, which ignores SELECT ... FOR UPDATE.
+    """
+    db.execute(update(User).where(User.id == user.id).values(city=User.city)
+               .execution_options(synchronize_session=False))
+    db.refresh(user)
+
 
 def schedule_status(r: Restaurant, now: Optional[datetime] = None) -> tuple[bool, str]:
     """(open by open_hours right now in IST, short note such as 'closes at 23:00')."""
@@ -166,19 +179,13 @@ _TAGS = [
     (re.compile(r"chaat|puri|pav|dabeli|bhel|roll"), "snack chaat"),
     (re.compile(r"noodles|manchurian|schezwan|kung pao|chilli paneer|fried rice"), "chinese indo-chinese"),
     (re.compile(r"prawn|crab|fish"), "seafood"),
-    (re.compile(r"chicken|mutton|rogan|fish|prawn|crab|egg"), "nonveg non-veg meat"),
+    (re.compile(r"chicken|mutton|rogan|fish|prawn|crab|egg"), "nonveg meat"),
 ]
 
 
-def _stem(tok: str) -> str:
-    for suffix in ("ies", "es", "s"):
-        if tok.endswith(suffix) and len(tok) - len(suffix) >= 3:
-            return tok[: -len(suffix)] + ("y" if suffix == "ies" else "")
-    return tok
-
-
 def _tokens(text: str) -> list[str]:
-    return [_stem(t) for t in re.findall(r"[a-z]+", text.lower()) if t not in _STOPWORDS]
+    text = re.sub(r"\bnon[- ]?veg(?:etarian)?\b", "nonveg", fix_spelling(text))
+    return [stem(t) for t in re.findall(r"[a-z]+", text) if t not in _STOPWORDS]
 
 
 @lru_cache(maxsize=1)
@@ -226,10 +233,12 @@ def search_restaurants(
     limit: int = 10,
 ) -> SearchOut:
     city_name = normalize_city(city) if city else user.city
+    q_tokens = _tokens(query or "")
+    if {"veg", "vegetarian"} & set(q_tokens) and "nonveg" not in q_tokens:
+        veg_only = True  # "veg biryani" must never return a chicken biryani as a close match
     extra = normalize_allergens(exclude_allergens or [])
     blocked_allergens = sorted(set(list(user.allergens or []) + extra))
     limit = max(1, min(int(limit or 10), 25))
-    q_tokens = _tokens(query or "")
     names_a_place = bool(q_tokens) and not set(q_tokens) <= _food_words()
     cuisine_l = (cuisine or "").strip().lower()
 
@@ -292,9 +301,20 @@ def search_restaurants(
                 exact_match = False
                 note = "No exact match for the query; showing close matches."
 
+    if (query or "").strip() and not re.search(r"[a-z]", (query or "").lower()):
+        exact_match = False
+        note = "The query has no words in Latin letters, so it was not used."
+    if city_name != user.city:
+        note = f"This user's address is in {user.city}; restaurants in {city_name} do not deliver there."
+
+    # Only the first five dishes are shown, so the requested order decides which ones.
+    dish_order = {
+        "price": lambda sd: (-sd[0], sd[1].price, -sd[1].rating),
+        "eta": lambda sd: (-sd[0], sd[1].prep_minutes, -sd[1].rating),
+    }.get(sort_by, lambda sd: (-sd[0], -sd[1].rating, sd[1].prep_minutes, sd[1].price))
     hits: list[RestaurantHit] = []
     for r, dist, matched in candidates:
-        matched.sort(key=lambda sd: (-sd[0], -sd[1].rating, sd[1].prep_minutes, sd[1].price))
+        matched.sort(key=dish_order)
         dishes = [dish_out(user, d, dist, extra) for _, d in matched]
         base = restaurant_out(user, r)
         hits.append(RestaurantHit(
@@ -357,8 +377,12 @@ def find_dish(db: Session, dish_id: str) -> Dish:
 # --------------------------------------------------------------------------- cart
 
 def _cart(db: Session, user: User, create: bool = True) -> Optional[Cart]:
+    """The user's cart. With create=True it is for writing: locked, re-read and created if missing."""
+    if create:
+        _lock(db, user)
     cart = db.scalar(
         select(Cart).where(Cart.user_id == user.id).options(selectinload(Cart.items).selectinload(CartItem.dish))
+        .execution_options(populate_existing=create)
     )
     if cart is None and create:
         cart = Cart(user_id=user.id, version=0)
@@ -409,6 +433,8 @@ def cart_out(db: Session, user: User, cart: Optional[Cart] = None) -> CartOut:
         warnings.append(f"Item total ₹{total} is above ₹{config.HIGH_VALUE_THRESHOLD}; the order needs a second confirmation.")
     if r is not None and not _restaurant_open(r):
         warnings.append(f"{r.name} is closed now; this cart cannot be ordered.")
+    for i in cart.items:  # the profile may have changed since the dish was added
+        warnings += [f"{p['message']}. Remove it to order." for p in check_dish(i.dish, user.diet, user.allergens or [])]
     return CartOut(restaurant_id=r.id if r else None, restaurant_name=r.name if r else None, items=lines,
                    item_count=sum(x.quantity for x in lines), total=total, charges=charges, eta_minutes=eta,
                    budget=user.budget,
@@ -426,9 +452,9 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1, replac
         raise CommerceError("BAD_QUANTITY", "quantity must be at least 1")
     d = find_dish(db, dish_id)
     r = db.get(Restaurant, d.restaurant_id)
+    cart = _cart(db, user)
     _ensure_orderable(db, user, r)
     _guard_dish(user, d)
-    cart = _cart(db, user)
     if cart.items and cart.restaurant_id != r.id:
         if not replace_cart:
             current = db.get(Restaurant, cart.restaurant_id)
@@ -484,8 +510,12 @@ def clear_cart(db: Session, user: User) -> CartOut:
     return cart_out(db, user, cart)
 
 
-def _fingerprint(cart: Cart) -> str:
-    payload = json.dumps({"r": cart.restaurant_id, "i": sorted((i.dish_id, i.quantity) for i in cart.items)})
+def _fingerprint(cart: Cart, user: User) -> str:
+    """Everything the user agreed to in the preview: the cart, where it goes and the budget it was checked against."""
+    payload = json.dumps({
+        "v": cart.version, "r": cart.restaurant_id, "i": sorted((i.dish_id, i.quantity) for i in cart.items),
+        "to": address_of(user).model_dump(), "budget": user.budget,
+    })
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -515,7 +545,7 @@ def preview_order(db: Session, user: User) -> PreviewOut:
         .execution_options(synchronize_session="fetch")
     )
     conf = Confirmation(
-        id=new_id("cnf", 18), user_id=user.id, restaurant_id=r.id, cart_fingerprint=_fingerprint(cart),
+        id=new_id("cnf", 18), user_id=user.id, restaurant_id=r.id, cart_fingerprint=_fingerprint(cart, user),
         items=[x.model_dump() for x in view.items], total=view.total, eta_minutes=view.eta_minutes or 0,
         address=address_of(user).model_dump(), second_confirmation_reasons=reasons, charges=view.charges.model_dump(),
         created_at=now,
@@ -542,6 +572,7 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
     cid = (confirmation_id or "").strip()
     if not cid:
         raise CommerceError("CONFIRMATION_REQUIRED", "place_order needs the confirmation_id returned by preview_order.")
+    cart = _cart(db, user)
     conf = db.get(Confirmation, cid)
     if conf is None or conf.user_id != user.id:
         raise CommerceError("INVALID_CONFIRMATION", "Unknown confirmation id. Call preview_order first.", 404)
@@ -552,9 +583,9 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
         raise CommerceError("CONFIRMATION_EXPIRED",
                             "This confirmation id has expired or was replaced by a newer preview. Call preview_order again.",
                             410)
-    cart = _cart(db, user)
-    if not cart.items or _fingerprint(cart) != conf.cart_fingerprint:
-        raise CommerceError("CART_CHANGED", "The cart changed after the preview. Call preview_order again.", 409)
+    if not cart.items or _fingerprint(cart, user) != conf.cart_fingerprint:
+        raise CommerceError("CART_CHANGED", "The cart, delivery address or budget changed after the preview. "
+                            "Call preview_order again.", 409)
     r = db.get(Restaurant, conf.restaurant_id)
     _ensure_orderable(db, user, r)
     for item in cart.items:
@@ -584,6 +615,8 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
     )
     order.events.append(OrderEvent(status="PLACED", at=now))
     db.add(order)
+    _watch(order)
+    db.execute(update(GroupCart).where(GroupCart.host_user_id == user.id, GroupCart.active.is_(True)).values(active=False))
     cart.items.clear()
     cart.restaurant_id = None
     _touch(cart)
@@ -593,12 +626,16 @@ def place_order(db: Session, user: User, confirmation_id: str, second_confirmati
 
 # --------------------------------------------------------------------------- orders + simulator
 
+# Cancelling is possible until the kitchen starts. The shortest prep time in the dataset is 10 minutes.
+PREPARING_AT = 8
+
+
 def _sim_schedule(order: Order) -> list[tuple[str, float]]:
     """(status, simulated minute) at which each status is reached."""
     return [
         ("PLACED", 0.0),
-        ("ACCEPTED", 0.5),
-        ("PREPARING", 1.0),
+        ("ACCEPTED", 1.0),
+        ("PREPARING", float(PREPARING_AT)),
         ("OUT_FOR_DELIVERY", float(order.prep_minutes)),
         ("DELIVERED", float(order.prep_minutes + order.travel_minutes)),
     ]
@@ -623,6 +660,25 @@ def sync_order(order: Order, now: Optional[datetime] = None) -> bool:
     return changed
 
 
+def _sync(db: Session, order: Order) -> bool:
+    """Save the statuses an order has reached. The row is locked and re-read first, because tracking, cancelling and
+    the background tick can all write the same order: without that a tick could undo a cancellation."""
+    elapsed_min = (utcnow() - as_utc(order.placed_at)).total_seconds() / max(config.SIM_SECONDS_PER_MINUTE, 0.001)
+    have = {e.status for e in order.events}
+    if order.status in ("DELIVERED", "CANCELLED") or all(s in have for s, at in _sim_schedule(order) if elapsed_min >= at):
+        return False
+    _lock_order(db, order)
+    changed = sync_order(order)
+    db.flush()
+    return changed
+
+
+def _lock_order(db: Session, order: Order) -> None:
+    db.execute(update(Order).where(Order.id == order.id).values(status=Order.status)
+               .execution_options(synchronize_session=False))
+    db.refresh(order, ["status", "cancel_reason", "updated_at", "events"])
+
+
 def order_out(order: Order, r: Optional[Restaurant] = None) -> OrderOut:
     r = r or order.restaurant
     now = utcnow()
@@ -642,19 +698,18 @@ def order_out(order: Order, r: Optional[Restaurant] = None) -> OrderOut:
 
 def _load_order(db: Session, user: User, order_id: Optional[str]) -> Order:
     q = select(Order).where(Order.user_id == user.id).options(selectinload(Order.events), selectinload(Order.restaurant))
-    if order_id:
+    if order_id is not None:
         order = db.scalar(q.where(Order.id == order_id.strip()))
     else:
         order = db.scalar(q.order_by(Order.placed_at.desc()).limit(1))
     if order is None:
-        raise CommerceError("ORDER_NOT_FOUND", "No such order for this user." if order_id else "You have no orders yet.", 404)
+        raise CommerceError("ORDER_NOT_FOUND", "No such order for this user." if order_id is not None else "You have no orders yet.", 404)
     return order
 
 
 def track_order(db: Session, user: User, order_id: Optional[str] = None) -> OrderOut:
     order = _load_order(db, user, order_id)
-    sync_order(order)
-    db.flush()
+    _sync(db, order)
     return order_out(order)
 
 
@@ -663,14 +718,14 @@ def list_orders(db: Session, user: User, limit: int = 20) -> list[OrderOut]:
         select(Order).where(Order.user_id == user.id).options(selectinload(Order.events), selectinload(Order.restaurant))
         .order_by(Order.placed_at.desc()).limit(limit)
     ).all()
-    for o in orders:
-        sync_order(o)
-    db.flush()
+    for o in sorted(orders, key=lambda o: o.id):  # one lock order everywhere, so two requests cannot deadlock
+        _sync(db, o)
     return [order_out(o) for o in orders]
 
 
 def cancel_order(db: Session, user: User, order_id: Optional[str] = None, reason: str = "") -> OrderOut:
     order = _load_order(db, user, order_id)
+    _lock_order(db, order)
     sync_order(order)
     if order.status not in CANCELLABLE:
         raise CommerceError("CANCEL_NOT_ALLOWED",
@@ -685,12 +740,32 @@ def cancel_order(db: Session, user: User, order_id: Optional[str] = None, reason
     return order_out(order)
 
 
+# Monotonic time until which some order can still change. The background task queries the database only before it,
+# so an idle deployment lets a serverless Postgres (Neon) go to sleep.
+_watch_until = 0.0
+
+
+def _watch(order: Order) -> None:
+    global _watch_until
+    left = _sim_schedule(order)[-1][1] * config.SIM_SECONDS_PER_MINUTE - (utcnow() - as_utc(order.placed_at)).total_seconds()
+    _watch_until = max(_watch_until, clock.monotonic() + max(0.0, left) + 10)
+
+
+def orders_in_progress() -> bool:
+    return clock.monotonic() < _watch_until
+
+
 def sync_active_orders(db: Session) -> list[str]:
     """Background tick: persist status changes for every active order. Returns ids that changed."""
     active = db.scalars(
         select(Order).where(Order.status.notin_(["DELIVERED", "CANCELLED"])).options(selectinload(Order.events))
+        .order_by(Order.id)
     ).all()
-    return [o.id for o in active if sync_order(o)]
+    changed = [o.id for o in active if _sync(db, o)]
+    for o in active:
+        if o.status not in ("DELIVERED", "CANCELLED"):
+            _watch(o)
+    return changed
 
 
 # --------------------------------------------------------------------------- preference memory

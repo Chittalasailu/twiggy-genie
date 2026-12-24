@@ -5,6 +5,7 @@ import re
 from typing import Optional
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .commerce import CommerceError
@@ -15,6 +16,7 @@ from .schemas import EvalTokenIn, ProfileIn, ProfileOut, SignupIn
 from .security import hash_password, issue_token, new_id, verify_password
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_NO_ACCOUNT = hash_password(new_id("none"))
 
 
 def _validated(diet: Optional[str], allergens: Optional[list[str]], city: Optional[str]) -> dict:
@@ -55,13 +57,17 @@ def signup(db: Session, body: SignupIn) -> tuple[User, str]:
                 diet=v["diet"], allergens=v["allergens"], budget=body.budget, city=v["city"],
                 address_line=body.address_line.strip(), lat=lat, lng=lng)
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:  # two sign-ups with one email at the same moment
+        raise CommerceError("EMAIL_TAKEN", "An account with this email already exists.", 409) from exc
     return user, issue_token(db, user, "session")
 
 
 def login(db: Session, email: str, password: str) -> tuple[User, str]:
     user = db.scalar(select(User).where(User.email == (email or "").strip().lower()))
-    if user is None or not verify_password(password or "", user.password_hash):
+    # Hash even for an unknown email, so the response time doesn't tell which emails have accounts.
+    if not verify_password(password or "", user.password_hash if user else _NO_ACCOUNT) or user is None:
         raise CommerceError("BAD_CREDENTIALS", "Email or password is incorrect.", 401)
     return user, issue_token(db, user, "session")
 
@@ -85,7 +91,7 @@ def update_profile(db: Session, user: User, body: ProfileIn) -> User:
 
 
 def create_eval_user(db: Session, body: EvalTokenIn) -> tuple[User, str]:
-    v = _validated(body.diet, body.allergens, body.city)
+    v = _validated(body.diet, body.allergens or [], body.city)
     lat, lng = CITY_CENTERS[v["city"]]
     user = User(id=new_id("usr"), email=None, name="Eval user", password_hash=None, diet=v["diet"],
                 allergens=v["allergens"], budget=body.budget, city=v["city"],
