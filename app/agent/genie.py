@@ -284,6 +284,7 @@ async def allergy_answered(turn: Turn) -> bool:
     turn.p.avoid_always += [f for f in turn.p.avoid if f not in turn.p.avoid_always]  # "I can't eat fish"
     turn.p.avoid = []
     unknown = re.search(r"\b(?:not sure|no idea|idk|(?:don'?t|do not) (?:know|remember))\b", food)
+    unknown = unknown or re.match(r"not (?:to\b|allergic\b)", food)  # "not to peanuts" names what it isn't
     if unknown or not (turn.p.allergens or turn.p.avoid_always or turn.p.unchecked_allergy):
         await ask_allergy(turn, original)
         return False
@@ -372,6 +373,8 @@ async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
     p, st = turn.p, turn.state
     if p.wants_cancel:
         await cancel(turn, offer)
+        if p.names_food and turn.outcome in ("cancelled", "declined"):
+            await turn.say("Now tell me what you'd like to order instead.")
     elif p.deny and not (p.is_edit or p.has_request or p.states_limits or p.asks or p.browse or p.custom):
         turned_down = turn.prior_pending or offer
         turn.prior_pending = None
@@ -472,6 +475,12 @@ async def cancel_named(turn: Turn, which: str) -> None:
         await turn.say(f"I can only cancel a whole order, not part of it. On the way: {names(orders)}. Say for example "
                        "\"cancel my first order\" or \"cancel the dosa order\".")
         return
+    if which.isdigit():  # "cancel 2 orders"
+        if len(orders) != int(which):
+            await turn.say(f"On the way: {names(orders)}. Say which one to cancel, for example \"cancel my first order\", or "
+                           "\"cancel all my orders\".")
+            return
+        which = "all"
     chosen = {"all": orders, "first": orders[-1:], "last": orders[:1]}.get(which)
     if chosen is None:
         chosen = [o for o in orders if any(rules.is_dish(i, which) for i in o["items"])]
@@ -523,8 +532,8 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
                 await turn.say("Okay, I won't add it. What would you like instead?")
             return True
         agrees = re.match(r"(yes|yeah|yep|sure|ok|okay|haan|add (it|that|them))\b", p.text.lower())
-        unsure = re.search(r"\b(?:not|no|but|pass|think|later|wait|never|skip|don'?t|nah|leave|instead|another|other|else|maybe)\b",
-                           p.text.lower())
+        unsure = re.search(r"\b(?:not|no|but|pass|think|later|wait|never|skip|don'?t|nah|leave|instead|another|other|else|maybe|first|tell)\b",
+                           re.sub(r"\b(?:why not|no (?:problem|worries|issues?))\b", " ", p.text.lower()))
         if agrees and not unsure and not (p.has_request or p.states_limits or p.asks or p.browse or p.custom or p.swap or "?" in p.text):
             await rules.accept_offer(turn, offer)
             return True
@@ -543,7 +552,7 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
             return False
     elif p.dish_query and not p.restaurant_query and not p.browse and not p.asks:
         pick = next((o for o in options if rules.is_dish(o, p.dish_query)), None)
-    elif not p.has_request and (how_many or takes and re.search(r"\b(one|it|that|this)\b", p.text.lower()[takes.end():])):
+    elif not p.has_request and (how_many or takes and re.search(r"\b(one|it|that|this|them|those)\b", p.text.lower()[takes.end():])):
         if len({rules.base_name(o["name"]) for o in options}) > 1:
             turn.state["options"] = options
             await turn.say("Which one should I add: " + ", ".join(o["name"] for o in options) + "?")

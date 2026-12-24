@@ -119,7 +119,8 @@ def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
         p.unchecked_allergy = " or ".join(dict.fromkeys(unlabelled))
         t = _UNLABELLED.sub(" ; ", t)
     elif _ALLERGY_HINT.search(whole) and not (found or p.avoid_always):
-        m = re.search(rf"\b{_ALLERGY_BEFORE}\s*(?!(?:it|this|that|these|those|something|some|any)\b)([a-z]+)", t)
+        m = re.search(rf"\b{_ALLERGY_BEFORE}\s*(?:(?:an?|the)\s+)?"
+                      r"(?!(?:it|this|that|these|those|something|some|any|in|is|are|and|or|i|me|my|what|which|not)\b)([a-z]+)", t)
         named = _ANY_ALLERGEN.findall(whole)
         if named:  # "is there dairy in it? I'm allergic", "paneer se allergy hai"
             found += [re.sub(r" (?:products?|items?)$", "", w) for w in named]

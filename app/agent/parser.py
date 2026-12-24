@@ -53,7 +53,7 @@ _YES = (r"(?:yes+|y|yeah|yep|yup|ya|yah|sure|ok|okay|okk|k|confirm(?:ed)?|haan ?
         r"thik hai|done|perfect|correct|absolutely|definitely|of course|go ahead|go for it|do it|(?:order|place|confirm) "
         r"(?:it|this|that|(?:the |my |this )?order)|(?:sounds|looks|all) good|that'?s (?:right|correct|fine|good)|"
         r"i'?m sure|(?:order )?kar do|kardo|bilkul|chalega|proceed|let'?s (?:do it|go)|i want (?:it|this|that)|👍|👌|✅)")
-_POLITE = r"(?:please|pls|plz|thanks|thank you|bhai|now|genie|then)"
+_POLITE = r"(?:please|pls|plz|thanks|thank you|bhai|now|genie|then|no (?:more )?changes?|that'?s (?:all|it))"
 _AFFIRM = re.compile(rf"^(?={_POLITE}?[\s,.!]*{_YES})(?:(?:{_YES}|{_POLITE})(?:[\s,.!]+|$))+$")
 _DENY = re.compile(
     r"^(?:(?:ok|okay|yes|haan)[ ,]+(?:but )?)?(?:"
@@ -73,7 +73,7 @@ _DONT_CHANGE = re.compile(
 _DONT_CANCEL = re.compile(r"\b(don'?t|do not|never|not)\s+(?:\w+\s+){0,2}cancel|\bcancel\s+(mat|nahi|nahin)\b")
 
 _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+)*(?:what|what'?s|whats|how|is|are|was|does|do "
-                       r"you|do they|did|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b")
+                       r"you|do they|did|(?:first |just )?tell me (?:the|what|how|if|whether|about|more)|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b")
 _POLITE_REQUEST = re.compile(r"^(?:please )?(?:can|could|would|will) (?:you|we)\b|^(?:can|could|may) i (?:get|have|order)\b")
 _OPTION = re.compile(r"\b(?:the )?(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|place|restaurant|dish)\b"
                      r"|^(?:the )?(first|1st|second|2nd|third|3rd|last)$|\b(?:option|number)\s+([1-5])\b")
@@ -275,7 +275,9 @@ def _normalise(raw: str) -> str:
     t = re.sub(r"\b(?:don'?t|do not) forget (?:about |to add |to get )?", "also add ", t)
     t = re.sub(r"\b(?:don'?t|do not) make (?:it|them|that) (?:too |very |so )?(?:spicy|hot)\b", "less spicy", t)
     t = _read_heard_numbers(t)
-    t = re.sub(rf"\bcancel (?:just |only )?{_N} of (?:the |my |those )?(?!them|these|those|it\b|\w*\s?orders?\b)", r"remove \1 ", t)
+    # "for 200" is a price; a party that large says "people".
+    t = re.sub(r"\bfor (\d{3,4})\b(?!\s*(?:people|persons?|of us|guests?|pax|members|employees|students|log\b))", r"under \1", t)
+    t = re.sub(rf"\bcancel (?:just |only )?{_N} (?:of )?(?:the |my |those )?(?=[a-z])(?!of\b|them|these|those|it\b|\w*\s?orders?\b)", r"remove \1 ", t)
     t = re.sub(rf"\b(?:{_DIGIT})\s+(?:hundred|sau)\b", lambda m: str(_hundreds(m.group(1))), t)
     t = re.sub(r"\b(dedh|dhai)\s+sau\b", lambda m: {"dedh": "150", "dhai": "250"}[m.group(1)], t)
     t = re.sub(rf"\b([1-9]00) (?:and )?{_TENS}\b", lambda m: str(int(m.group(1)) + _TENS_VALUE[m.group(2)]), t)
@@ -329,12 +331,14 @@ def _read_intent(p: Parsed, t: str) -> None:
     p.wants_cancel = (bool(re.search(r"\bcancel\b", s)) and bool(re.search(r"\border\b|\bit\b|\bthat\b|\bmy\b|^cancel\b", s))
                       or bool(re.search(r"\bdon'?t send\b", s))) and not _DONT_CANCEL.search(s)
     if p.wants_cancel:
-        p.cancel_which = ("part" if re.search(r"\bcancel (?:just |only )?(?:one|1|two|2|half|some) of\b", s)
+        several = re.search(rf"\bcancel (?:my |the |my last |the last )?{_N} orders\b", s)
+        p.cancel_which = (str(_num(several.group(1))) if several else "part" if re.search(r"\bcancel (?:just |only )?(?:one|1|two|2|half|some) of\b", s)
                           else "all" if re.search(r"\b(?:both|all|every)\b.*\borders?\b|\b(?:both|all) of them\b", s)
                           else "first" if re.search(r"\b(?:first|1st|earlier|previous|older|old)\b.*\border\b", s)
                           else "last" if re.search(r"\b(?:second|2nd|last|latest|recent|newest)\b.*\border\b", s) else None)
     p.wants_order_change = bool(re.search(r"\b(?:change|edit|modify|update|swap|replace)\s+(?:my |the |that |this )(?:last |placed )?order\b", s))
-    p.hypothetical = bool(re.search(r"\b(?:what|how much)\b[^.]*\bif (?:i|we|you)\b|^if (?:i|we)\b.*\bhow much\b", s))
+    p.hypothetical = bool(re.search(r"\b(?:what|how much)\b[^.]*\bif (?:i|we|you)\b|^if (?:i|we)\b.*\bhow much\b"
+                                    r"|^should (?:i|we)\b", s))
     p.wants_cart = bool(re.search(r"\b(show|view|what'?s in|what is in|see)\b.*\bcart\b|^(my )?cart\??$", s))
     p.wants_clear = bool(re.search(r"\b(clear|empty)\b.*\b(cart|order)\b|\b(remove|delete|drop) (everything|all|all items)\b"
                                    r"|\bstart (over|again|fresh)\b|\bsab (hata|nikal) do\b", s))
@@ -429,7 +433,7 @@ def _read_time(p: Parsed, t: str) -> str:
     before = r"(?:\b(?:in|within|under|below|less than|by|max(?:imum)?|at most|about|around)\s+)*"
     after = r"(?:\s*(?:mein|me|ke andar|max(?:imum)?|or less|tak))?"
     m = cut(r"\b(?:at|for|by|around|before)?\s*\d{1,2}(?::\d{2})?\s*(?:am|pm|o'?clock|baje)\b(?: tonight| today| tomorrow)?"
-            r"|\bat\s+\d{1,2}(?::\d{2})?\b(?: tonight| today| tomorrow)?(?!\s*(?:rs|star))|\btomorrow\b"
+            r"|\b(?:at|before)\s+\d{1,2}(?::\d{2})?\b(?: tonight| today| tomorrow)?(?!\s*(?:rs|star))|\btomorrow\b"
             r"|\b(?:for |some time )?later(?: tonight| today)?\s*(?=[.!;,]|$)|\bschedule (?:it|this|that|the order|an order|my order)\b")
     if m:
         p.scheduled = m.group(0).strip()
@@ -538,8 +542,8 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
     s = t.strip(" ;")
     m = re.search(rf"\b(?:make|change|set|update|keep)\s+((?:the |my )?[a-z][a-z ]*?)\s+(?:to |into |as |for )?{_N}\b", t)
     if m and (_names_nothing(m.group(1)) or m.group(1).strip() in ("both", "all") or _target(m.group(1), menu)):
-        every = m.group(1).strip() in ("both", "all")
         after = t[m.end():]
+        every = m.group(1).strip() in ("both", "all") or bool(re.match(r"\s*(?:of )?each\b", after))
         cut(m)
         edit = Edit("set", _num(m.group(2)), "*" if every else _target(m.group(1), menu))
         if edit.target is None and _target(t[:m.start()], menu) and not re.search(r"\badd\b", after):
@@ -579,7 +583,8 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
             cut(double)
 
     # ---- remove
-    forget = re.search(r"\b(?:forget(?: about)?|cancel)\s+(?:the |my )?([a-z][a-z ]*?)\s*(?=[.;,]|$)", t.rstrip())
+    forget = re.search(r"\b(?:forget(?: about)?|cancel)\s+(?:the |my )?([a-z][a-z ]*?)\s*"
+                       r"(?=[.;,]|$|\band (?:add|get|give|order|make|bring|i)\b)", t.rstrip())
     if forget and p.wants_cancel and _target(forget.group(1), menu) and re.search(r"\border$", forget.group(1)):
         p.cancel_which = _target(forget.group(1), menu)  # "cancel the dosa order"
         cut(forget)
@@ -644,7 +649,8 @@ def _read_dishes(p: Parsed, t: str, menu: Catalog) -> None:
 
     found: list[Item] = []
     # A new number starts a new dish ("2 masala dosa 1 idli"), and so does "and", a comma or a full stop.
-    for part in re.split(rf"[,;&+]|\.(?!\d)|\b(?:and|aur|plus|along with|with)\b|(?<=[a-z]) (?={_ANY_N} (?!(?:plates?|pcs?|pieces?|portions?|servings?)\b)[a-z])", t):
+    for part in re.split(rf"[,;&+]|\.(?!\d)|\b(?:and|aur|plus|along with|with)\b|(?<=[a-z]) (?={_ANY_N} (?!(?:plates?|pcs?|pieces?|portions?|servings?)\s*"
+                         r"(?:$|[,;.]|(?:and|aur|with|from|please|for|under)\b))[a-z])", t):
         dish = _target(part, menu)
         if dish is None and found and re.search(r"\b(dessert|sweet|meetha)\b", part):
             dish = "dessert"

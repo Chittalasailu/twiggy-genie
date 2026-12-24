@@ -307,6 +307,16 @@ def test_chats_and_web_clicks_at_the_same_time(base_url, make_user):
     (["masala dosa", "don't forget the idli"], {"Masala Dosa": 1, "Idli Sambar": 1}),
     (["how much is a masala dosa?", "two please"], {"Masala Dosa": 2}),
     (["masala dosa", "yes but not from there"], {"Masala Dosa": 1}),
+    (["will it reach before 8? masala dosa"], {"Masala Dosa": 1}),
+    (["2 masala dosa", "cancel one dosa"], {"Masala Dosa": 1}),
+    (["3 masala dosa", "cancel 2 dosa"], {"Masala Dosa": 1}),
+    (["masala dosa and idli", "make it 2 each"], {"Masala Dosa": 2, "Idli Sambar": 2}),
+    (["2 plate masala dosa 1 plate idli"], {"Masala Dosa": 2, "Idli Sambar": 1}),
+    (["masala dosa for 300"], {"Masala Dosa": 1}),
+    (["masala dosa", "should I add an idli?"], {"Masala Dosa": 1}),
+    (["pizza", "ok first tell me the price"], {}),
+    (["pizza", "ok sure, why not"], {"Medu Vada": 1}),
+    (["pizza", "sure, no problem"], {"Medu Vada": 1}),
 ])
 def test_cart_after_a_tricky_conversation(base_url, make_user, messages, cart):
     _, got, orders = talk(base_url, make_user, messages)
@@ -345,6 +355,23 @@ def test_an_allergy_the_menus_do_not_label_is_not_lost_in_a_list(base_url, make_
     assert "don't label sesame" in outs[0]["reply"] and "peanut" in outs[1]["reply"]
 
 
+@pytest.mark.parametrize("answer", ["not to peanuts", "I don't know", "is it in my order?", "order it anyway"])
+def test_the_allergy_question_stays_open_until_it_is_answered(base_url, make_user, answer):
+    outs, _, orders = talk(base_url, make_user, ["masala dosa", "I have an allergy", answer, "yes"])
+    assert not orders and "Which food" in outs[2]["reply"] and "Which food" in outs[3]["reply"]
+
+
+@pytest.mark.parametrize("yes", ["yes no changes", "no changes, place it", "yes that's all", "ok place it, thanks"])
+def test_a_yes_with_nothing_to_change_places_the_order(base_url, make_user, yes):
+    assert talk(base_url, make_user, ["masala dosa", yes])[0][1]["outcome"] == "placed"
+
+
+def test_cancel_and_order_in_one_message_cancels(base_url, make_user, monkeypatch):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    outs, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "cancel my previous order and get me an idli"])
+    assert orders[0].status == "CANCELLED" and "tell me what" in outs[2]["reply"]
+
+
 def test_laughing_is_not_a_yes(base_url, make_user):
     assert not talk(base_url, make_user, ["masala dosa", "ha ha"])[2]
 
@@ -358,6 +385,7 @@ def test_no_onion_no_garlic_applies_to_the_cart(base_url, make_user):
     ("cancel my first order", ["CANCELLED", "PLACED"]), ("cancel both orders", ["CANCELLED", "CANCELLED"]),
     ("cancel the dosa order", ["CANCELLED", "PLACED"]), ("cancel the pav bhaji order", ["PLACED", "CANCELLED"]),
     ("cancel my order", ["PLACED", "CANCELLED"]), ("cancel one of them", ["PLACED", "PLACED"]),
+    ("cancel 2 orders", ["CANCELLED", "CANCELLED"]), ("cancel 3 orders", ["PLACED", "PLACED"]),
 ])
 def test_cancels_the_order_that_was_named(base_url, make_user, monkeypatch, message, statuses):
     monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
