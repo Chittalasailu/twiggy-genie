@@ -27,11 +27,12 @@ def new_state() -> dict:
         "constraints": {"allergens": [], "diet": None, "avoid_always": [], "request_diet": None, "avoid": [],
                         "max_total": None, "max_each": None, "max_eta": None, "min_rating": None, "spice": None,
                         "avoid_restaurant": None, "limit_from": 0,
-                        "standing": {}},  # a budget, time or spice level given for the whole chat
+                        "standing": {}},  # a budget, time, spice level or disliked food given for the whole chat
         "pending": None,  # the preview waiting for a yes
         "offer": None,  # dishes Genie proposed, added on a yes
         "options": [],  # the last list shown, for "the second one"
         "clarify": None,  # the question Genie asked: {"original": message, "which": True if about a cart line}
+        "allergy_form": None,  # how the LLM read that message
         "allergy_open": None,  # the message that mentioned an allergy without the food; no order until that is answered
         "llm_asked": False,  # the LLM ended its reply with a question
         "start_over": False,  # the user said no to the cart: the next request replaces it
@@ -259,7 +260,8 @@ class Turn:
 
     async def ask(self, question: str, original: Optional[str] = None, which: bool = False) -> None:
         """Ask one question. The answer is read together with `original` (default: this message)."""
-        self.state["clarify"] = {"original": self.p.text if original is None else original, "which": which}
+        self.state["clarify"] = {"original": self.p.text if original is None else original, "which": which,
+                                 "form": self.p.form if original is None else None}
         self.outcome = "clarify"
         await self.say(question)
 

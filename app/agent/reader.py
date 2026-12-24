@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 from ..guardrails import normalize_allergens
 from ..text import stem, words
+from .foods import ALLERGY_DISMISSED
 from .llm import LlmError, LlmReply, parse_args, stream_chat
 from .parser import _DONT_CANCEL, _NUMBERS, Edit, Item, Parsed, _names_nothing, _target, catalog, parse
 from .rules import CATEGORY_QUERY
@@ -77,6 +78,7 @@ FORM = {"type": "function", "function": {
         asked_ingredients=_list_of(_TEXT),
         what_if_quantity=_NUMBER,
         which_order=_TEXT,
+        lift_limits=_list_of(_one_of("budget", "time", "spice", "food")),
     ), "required": ["intent"]},
 }}
 
@@ -101,6 +103,7 @@ Intents:
 
 Rules:
 - "don't remove it", "don't add anything" = other, with no changes.
+- lift_limits = earlier limits the user takes back ("forget the budget", "actually spicy is fine").
 - allergies = foods that make someone ill ("allergic to", "makes me sick", "se allergy hai"). avoid = foods not wanted ("no paneer").
   If an allergy is mentioned but not the food, set allergy_food_unknown and leave allergies out. Never guess a food.
 - my_diet = the user's own diet for good ("I'm vegetarian"). dish_diet = only for this request ("a veg biryani", "for my Jain friend").
@@ -114,7 +117,8 @@ _PLAIN = set("a an and the please pls i want get me order some make it more less
              ) | {word for number in _NUMBERS for word in number.split()}
 _NO = re.compile(r"(?:no|nope|nah|nahi|nahin|no thanks|not now|wait|stop|never ?mind|cancel)[\s.!]*")
 _ASKING = re.compile(r"\?|\b(?:what|which|how|is|are|does|do|can|could|will|would|should|if|when|where|why|who|show|list|see|menus?|options?|"
-                     r"any|have|suggest|tell|recommend|choices?|browse|wonder\w*|kya|kitn\w+|kaisa|dikha\w*)\b")
+                     r"any|have|price|cost|rate|spice level|places?|restaurants?|near(?:by)?|details?|about|not sure|batao|suggest|tell|recommend|choices?|browse|wonder\w*|kya|kitn\w+|kaisa|dikha\w*)\b")
+_ABOUT_ME = re.compile(r"\b(?:i|i'm|im|my|we|never|ever|always)\b")
 _CANCEL_WORD = re.compile(r"\bcan[cs](?:el|le)|\bscrap\b|\bdon'?t (?:send|deliver)|\bcall (?:\w+ ){0,3}off\b|\bmat bhej|\brok (?:do|lo)|\bradd\b")
 
 
@@ -153,12 +157,12 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     """The checked reading. `seen` holds the words of the message and of what is on screen, None if they can't be compared."""
     intent = form["intent"]
     plain_request = rules.has_request and not (rules.asks or rules.browse or rules.is_edit or _ASKING.search(rules.text.lower()))
-    if (intent == "limits_only" and rules.order_words) or (intent in ("ask", "browse") and plain_request):
+    if (intent == "limits_only" and rules.order_words and rules.has_request and not _ABOUT_ME.search(rules.text.lower())) or (intent in ("ask", "browse") and plain_request):
         intent = "order"  # "jain food, gluten free" and "a dessert under 150" ask for food, not for information
     asking = intent in ("ask", "browse")
     if (rules.hypothetical or rules.asks_cancel) and not asking:
         raise LlmError(f"read as {intent}, but it is a question")
-    p = Parsed(text=rules.text, by_llm=True, city=rules.city, custom=rules.custom, scheduled=rules.scheduled,
+    p = Parsed(text=rules.text, by_llm=True, form=form, city=rules.city, custom=rules.custom, scheduled=rules.scheduled,
                limit_is_total=rules.limit_is_total, wants_order_change=rules.wants_order_change)
     _read_limits(p, form, rules, asking)
     if intent != "limits_only":
@@ -171,13 +175,14 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     p.min_rating = float(form["min_rating"]) if form.get("min_rating") else None
     p.spice = p.spice or (form["spice"] if form.get("spice") in ("hot", "mild") else None)
     p.cheap, p.fast, p.elsewhere = bool(form.get("cheapest")), bool(form.get("fastest")), bool(form.get("other_restaurant"))
+    p.lifts = [t for t in _list(form.get("lift_limits")) if t in ("budget", "time", "spice", "food")]
     if intent in ("pick", "ask", "add", "order"):
         option = _number(form.get("option"))
         p.option = option if option in (-1, 1, 2, 3, 4, 5, 6) else None
 
     if intent in ("order", "add"):
         p.order_words = True
-        p.add_more = intent == "add" and not p.off_menu
+        p.add_more = intent == "add" and (p.names_food or not p.off_menu)
     elif intent == "change":
         _read_changes(p, form, rules, seen)
     elif intent == "pick":
@@ -186,6 +191,8 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     elif intent == "accept":
         p.accepts = True
         p.qty_edit = Edit("set", p.quantity, None) if p.quantity else None
+        if not p.names_food:
+            _check_limits_only(p)
     elif intent == "ask":
         _read_question(p, form, rules)
     elif intent == "browse":
@@ -222,7 +229,7 @@ def _positive(n: Any) -> Optional[int]:
 
 
 # Hindi words for what the menus have in English
-_HINDI = {"murgh": "chicken", "murg": "chicken", "machli": "fish", "machhli": "fish", "anda": "egg", "gosht": "mutton", "chawal": "rice"}
+_HINDI = {"murgh": "chicken", "murg": "chicken", "murga": "chicken", "ande": "egg", "machli": "fish", "machhli": "fish", "anda": "egg", "gosht": "mutton", "chawal": "rice"}
 
 
 def _mentioned(name: str, seen: Optional[set[str]]) -> bool:
@@ -230,6 +237,8 @@ def _mentioned(name: str, seen: Optional[set[str]]) -> bool:
     if seen is None:
         return True
     known = seen | {stem(english) for hindi, english in _HINDI.items() if stem(hindi) in seen}
+    if "".join(re.findall(r"[a-z]+", name.lower())) in seen:  # "gulabjamun"
+        return True
     return all(w in known or difflib.get_close_matches(w, known, 1, 0.75) for w in words(name))
 
 
@@ -266,7 +275,7 @@ def _read_limits(p: Parsed, form: dict, rules: Parsed, asking: bool) -> None:
     known = p.allergens or p.avoid_always or p.unchecked_allergy
     guessed = rules.allergy_unclear and not any(words(str(f)) & words(rules.text) for f in allergies)  # "I'm allergic btw": ask
     unclear = form.get("allergy_food_unknown") or (rules.allergy_unclear and not (asking and rules.question))
-    p.allergy_unclear = bool(unclear and (guessed or not known))
+    p.allergy_unclear = bool(unclear and (guessed or not known) and not ALLERGY_DISMISSED.search(rules.text.lower()))
 
 
 def _read_food(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -> None:
@@ -367,9 +376,22 @@ def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]
     if goes == "*" and p.names_food and not keep:  # "trade the lot for lemon rice"
         p.new_cart = p.order_words = True
         return
-    p.swap = bool(form.get("swap_out") or style == "different" or (p.cheaper and p.names_food)) and not keep
+    p.swap = bool(form.get("swap_out") or style == "different" or p.elsewhere or (p.cheaper and p.names_food)) and not keep
     p.swap_target = None if goes == "*" else goes
     p.add_more = p.names_food and not p.swap and not (p.less_spicy or p.more_spicy or p.cheaper)
+    if not (p.is_edit or p.names_food or keep):
+        p.cheaper, p.less_spicy, p.more_spicy = p.cheap, p.spice == "mild", p.spice == "hot"
+        if not p.is_edit:
+            _check_limits_only(p)
+
+
+def _check_limits_only(p: Parsed) -> None:
+    """"make it quicker", "yes, but nothing spicy": no other dish was asked for, so the cart is compared with the limit."""
+    p.asks = [topic for topic, limit in (("price", p.max_total or p.max_each), ("eta", p.max_eta or (p.fast and not p.accepts)),
+                                         ("spice", p.spice)) if limit]
+    p.accepts, p.question = p.accepts and not p.asks, bool(p.asks)
+    p.fast = p.cheap = False
+    p.spice = None
 
 
 def _which_order(said: Any, rules: Parsed) -> Optional[str]:

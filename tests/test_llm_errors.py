@@ -219,6 +219,7 @@ def test_a_busy_model_gets_a_second_try(monkeypatch):
     monkeypatch.setattr(llm.httpx, "AsyncClient",
                         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
     assert _call().content == "hello" and len(calls) == 2
+    assert not llm._model_paused_for("busy")  # it answered, so the next message can use it
 
 
 def test_a_rate_limit_pauses_a_model_until_the_provider_says(monkeypatch):

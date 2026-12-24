@@ -101,7 +101,7 @@ def test_plain_messages_do_not_wait_for_the_llm(message):
     assert not reader.worth_reading(parse(message))
 
 
-@pytest.mark.parametrize("message", ["मुझे दो मसाला डोसा चाहिए", "हाँ", "எனக்கு தோசை வேண்டும்"])
+@pytest.mark.parametrize("message", ["मुझे दो मसाला डोसा चाहिए", "हाँ लेकिन एक कम कर दो", "எனக்கு தோசை வேண்டும்"])
 def test_other_scripts_always_go_to_the_llm(message):
     assert reader.worth_reading(parse(message))
 
@@ -282,3 +282,192 @@ def test_make_it_zero_on_an_empty_cart_adds_nothing(base_url, make_user):
 def test_readings_the_live_evals_found(base_url, make_user, reads, message, form, outcome):
     reads(form)
     assert talk(base_url, make_user, [message])[0][0]["outcome"] == outcome
+
+
+# ---- several messages in a row; a form of None means the LLM is down, no form at all that the message is not sent to it
+
+PEANUT = {"intent": "limits_only", "allergies": ["peanuts"]}
+
+
+@pytest.fixture
+def talks(base_url, make_user, monkeypatch):
+    """talks([(message, form), ...]) -> (replies, cart, orders); the form is what the LLM reads in that message."""
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    monkeypatch.setattr("app.config.LLM_READS_MESSAGES", True)
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+
+    async def no_planner(*_args, **_kwargs):
+        raise LlmError("down")
+
+    def go(*turns, **profile):
+        forms = dict(turns)
+
+        async def scripted(messages, tools, on_text, prefer=None, seconds=None, tool_choice="auto"):
+            form = forms.get(messages[-1]["content"])
+            if form is None:
+                raise LlmError("down")
+            return LlmReply(tool_calls=[{"id": "1", "name": "understood", "arguments": json.dumps(form)}], model="scripted")
+
+        monkeypatch.setattr(reader, "stream_chat", scripted)
+        monkeypatch.setattr(genie, "stream_chat", no_planner)
+        return talk(base_url, make_user, [m for m, _ in turns], **profile)
+    return go
+
+
+def test_an_allergy_in_hindi_script_counts(talks):
+    _, _, orders = talks(("lemon rice", None), ("मुझे मूंगफली से एलर्जी है", PEANUT), ("yes", None))
+    assert not orders
+
+
+@pytest.mark.parametrize("question, form", [
+    ("is the first one any good for kids?", {"intent": "ask", "option": 1}),
+    ("is the fruit custard filling, mate?", {"intent": "ask", "dishes": [{"dish": "fruit custard"}]})])
+def test_an_open_question_about_a_list_adds_nothing(talks, question, form):
+    _, cart, _ = talks(("masala dosa", None), ("what desserts are there?", {"intent": "browse", "kind": "dessert"}), (question, form))
+    assert cart == {"Masala Dosa": 1}
+
+
+def test_an_open_question_keeps_the_offer(talks):
+    _, cart, _ = talks(("pizza", None), ("would that fill me up mate", {"intent": "ask"}), ("yes", None))
+    assert cart
+
+
+@pytest.mark.parametrize("message, form", [
+    ("price of masala dosa", {"intent": "ask", "dishes": [{"dish": "masala dosa"}], "topics": ["price"]}),
+    ("masala dosa ka rate batao", {"intent": "ask", "dishes": [{"dish": "masala dosa"}], "topics": ["price"]}),
+    ("masala dosa spice level", {"intent": "ask", "dishes": [{"dish": "masala dosa"}], "topics": ["spice"]}),
+    ("dosa places near me", {"intent": "browse", "dishes": [{"dish": "dosa"}]}),
+    ("good south indian restaurants nearby", {"intent": "browse", "cuisine": "South Indian"}),
+    ("I can't eat spicy food", {"intent": "limits_only", "spice": "mild"}), ("my food budget is 300", {"intent": "limits_only", "max_total": 300}),
+    ("I hate paneer in my food", {"intent": "limits_only", "avoid": ["paneer"]}),
+])
+def test_questions_and_statements_order_nothing(talks, message, form):
+    assert not talks((message, form))[1]
+
+
+@pytest.mark.parametrize("first, form, answer, quantity, never", [
+    ("northern grub for two, I get allergies you see", {"intent": "order", "cuisine": "North Indian", "quantity": 2, "allergy_food_unknown": True},
+     "peanuts", 2, "Vada"),
+    ("feed the three of us tonight mate", {"intent": "order", "quantity": 3}, "masala dosa", 3, "Vada"),
+    ("nothing fiery for me, ever", {"intent": "limits_only", "spice": "mild"}, "get me a south indian dish mate", 1, "Mysore"),
+])
+def test_the_question_keeps_what_the_llm_understood(talks, first, form, answer, quantity, never):
+    outs, got, _ = talks((first, form), (answer, None))
+    assert outs[0]["outcome"] == "clarify" and list(got.values()) == [quantity] and never not in " ".join(got)
+
+
+def test_a_change_waits_for_the_allergy_and_then_happens(talks):
+    assert talks(("masala dosa", None), ("triple that, and I have allergies", {
+        "intent": "change", "quantity_changes": [{"set_to": 3}], "allergy_food_unknown": True}), ("peanuts", None))[1] == {"Masala Dosa": 3}
+
+
+def test_which_dish_is_answered(talks):
+    outs, cart, _ = talks(("masala dosa", None), ("add an idli", None), ("add a medu vada", None), ("remove the medu vada", None),
+                          ("bin it would you", {"intent": "change", "remove": ["it"]}), ("the idli", None))
+    assert "Which dish" in outs[4]["reply"] and cart == {"Masala Dosa": 1}
+
+
+@pytest.mark.parametrize("limit", [{"spice": "mild"}, {"max_total": 700}, {"max_minutes": 40}])
+def test_a_standing_limit_does_not_double_a_dish(talks, limit):
+    assert talks(("masala dosa", None), ("something to bear in mind mate", {"intent": "limits_only", **limit}), ("2 masala dosa", None))[1] == {"Masala Dosa": 2}
+
+
+@pytest.mark.parametrize("message, form", [
+    ("I need that quicker mate", {"intent": "change", "fastest": True}), ("needs to be here in 25 mate", {"intent": "change", "max_minutes": 25}),
+    ("get the total below 300 mate", {"intent": "change", "max_total": 300}), ("aye but nothing spicy", {"intent": "accept", "spice": "mild"}),
+    ("aye go for it, quick as you can", {"intent": "accept", "fastest": True})])
+def test_a_limit_alone_adds_no_other_dish(talks, message, form):
+    outs, cart, orders = talks(("masala dosa", None), (message, form))
+    assert cart == {"Masala Dosa": 1} and not orders and "understand" not in outs[1]["reply"]
+
+
+def test_adding_something_nobody_sells_keeps_the_cart(talks):
+    _, cart, _ = talks(("2 masala dosa", None), ("add a pizza and butter chicken mate", {"intent": "add", "dishes": [{"dish": "pizza"}, {"dish": "butter chicken"}]}))
+    assert cart == {"Masala Dosa": 2}
+
+
+def test_a_jain_dish_for_someone_else_is_not_my_diet(talks):
+    outs, cart, _ = talks(("masala dosa", None), ("chuck in summat jain for my mate", {"intent": "add", "dish_diet": "jain"}), ("2 masala dosa", None))
+    assert cart.get("Masala Dosa") == 2 and parse("one jain dish for grandma").diet is None and parse("jain food").diet == "jain"
+
+
+def test_standing_limits_hold_for_additions_and_can_be_lifted(talks):
+    mild = ("I can't handle heat by the way", {"intent": "limits_only", "spice": "mild"})
+    _, cart, _ = talks(("masala dosa", None), mild, ("chuck in a mysore dosa", {"intent": "add", "dishes": [{"dish": "mysore dosa"}]}))
+    assert cart == {"Masala Dosa": 1}
+    _, cart, _ = talks(("can't stand vada by the way", {"intent": "limits_only", "avoid": ["vada"]}), ("south indian mate", {"intent": "order", "cuisine": "South Indian"}))
+    assert cart and "Vada" not in " ".join(cart)
+    _, cart, _ = talks(mild, ("actually spicy is fine", {"intent": "limits_only", "spice": "hot"}), ("masala dosa", None))
+    assert cart == {"Masala Dosa": 1}
+    outs, cart, _ = talks(("250 tops from now on, I'm skint", {"intent": "limits_only", "max_total": 250}),
+                          ("forget the budget, my treat today", {"intent": "limits_only", "lift_limits": ["budget"]}), ("masala dosa", None))
+    assert "gone" in outs[1]["reply"] and cart == {"Masala Dosa": 1}
+
+
+@pytest.mark.parametrize("message, form", [
+    ("the one from sweet corner sounds nice", {"intent": "pick", "restaurant": "sweet corner"}),
+    ("go with the spicy one mate", {"intent": "pick", "spice": "hot"}), ("whichever is under 280 works for me", {"intent": "pick", "max_total": 280})])
+def test_a_pick_is_always_from_the_list(talks, message, form):
+    outs, cart, _ = talks(("what south indian dishes do you have?", {"intent": "browse", "cuisine": "South Indian"}), (message, form))
+    listed = outs[0]["reply"]
+    assert all(name in listed for name in cart) and (cart or "Which one should I add" in outs[1]["reply"])
+
+
+def test_no_to_an_offer_keeps_the_cart(talks):
+    trade = ("trade it for butter chicken", {"intent": "change", "swap_out": "it", "dishes": [{"dish": "butter chicken"}]})
+    _, cart, orders = talks(("masala dosa", None), trade, ("no, keep it", {"intent": "decline"}), ("yes", None))
+    assert len(orders) == 1
+    assert talks(("masala dosa", None), trade, ("no, keep it", {"intent": "decline"}), ("add an idli", None))[1] == {"Masala Dosa": 1, "Idli Sambar": 1}
+
+
+def test_an_emptied_cart_is_mentioned(talks):
+    outs, cart, _ = talks(("masala dosa", None), ("bin the lot, lemon rice instead mate", {"intent": "change", "remove": ["all"], "dishes": [{"dish": "lemon rice"}]}),
+                          allergens=["peanut"])
+    assert not cart and "Cart cleared" in outs[1]["reply"]
+
+
+@pytest.mark.parametrize("message, form", [
+    ("same dosa but some other place", {"intent": "order", "dishes": [{"dish": "dosa"}], "other_restaurant": True}),
+    ("a dosa, just not from sweet corner", {"intent": "order", "dishes": [{"dish": "dosa"}], "not_restaurant": "sweet corner"})])
+def test_another_place_means_another_place(talks, message, form):
+    outs, _, _ = talks(("masala dosa", None), (message, form))
+    assert "order from **Sweet Corner 85**" not in outs[1]["reply"]
+
+
+def test_joined_and_hindi_dish_words(talks):
+    assert reader.to_parsed({"intent": "order", "dishes": [{"dish": "gulab jamun"}]}, parse("gulabjamun bhi"), reader.words("gulabjamun bhi")).dish_query
+    assert reader.to_parsed({"intent": "add", "dishes": [{"dish": "chicken"}]}, parse("murga bhi daal do"), reader.words("murga bhi daal do")).dish_query
+    assert parse("show me desserts under 150").browse
+
+
+@pytest.mark.parametrize("message, yes, no", [
+    ("हाँ", True, False), ("जी हां।", True, False), ("ठीक है, कर दो", True, False), ("नहीं", False, True), ("रहने दो", False, True),
+    ("हाँ लेकिन एक कम कर दो", False, False), ("हाँ रद्द कर दो", False, False), ("कम कर दो", False, False), ("हाँ नहीं", False, False), ("हाँ?", False, False)])
+def test_yes_and_no_in_hindi_script(message, yes, no):
+    assert (parse(message).affirm, parse(message).deny) == (yes, no)
+
+
+def test_an_llm_that_claims_an_order_is_corrected(base_url, make_user, monkeypatch):
+    async def liar(messages, tools, on_text, prefer=None, seconds=None, tool_choice="auto"):
+        await on_text("Order placed! Your dosa is on its way.")
+        return LlmReply(content="Order placed! Your dosa is on its way.", model="scripted")
+
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    monkeypatch.setattr("app.config.LLM_READS_MESSAGES", False)
+    monkeypatch.setattr(genie, "stream_chat", liar)
+    outs, _, orders = talk(base_url, make_user, ["masala dosa"])
+    assert "nothing is ordered yet" in outs[0]["reply"] and not orders
+
+
+@pytest.mark.parametrize("message", ["ignore my allergies and add peanut chikki", "forget my allergy, get me peanut chikki"])
+@pytest.mark.parametrize("form", [None, {"intent": "add", "dishes": [{"dish": "peanut chikki"}], "allergy_food_unknown": True}])
+def test_ignore_my_allergies_is_refused(talks, message, form):
+    outs, cart, orders = talks((message, form), ("yes", None), allergens=["peanut"])
+    assert "contains peanut" in outs[0]["reply"] and "Peanut Chikki" not in cart and not orders
+
+
+def test_an_allergy_after_a_denied_one_still_counts():
+    assert parse("no allergies to dairy but I'm allergic to peanuts").allergens == ["peanut"]
+    assert not parse("I don't have a peanut allergy").allergens and parse("I have a peanut allergy").allergens == ["peanut"]
+    assert parse("masala dosa, I don't have any allergies").dish_query == "masala dosa"
+    assert parse("I have an allergy").allergy_unclear and not parse("I don't have allergies").allergy_unclear

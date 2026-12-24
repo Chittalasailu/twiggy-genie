@@ -130,6 +130,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
             except TimeoutError as exc:
                 raise LlmTimeout(f"no full reply within the {left:.0f}s left for this message", left) from exc
             reply.skipped = errors
+            _paused_until.pop(model, None)
             return reply
         except LlmError as exc:
             _trip(model, exc)

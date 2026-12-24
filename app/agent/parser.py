@@ -61,6 +61,8 @@ _DENY = re.compile(
     r"wait|don'?t|please|chahiye|bhai|let'?s|leave|cancel)\b))"
     r"|not (?:now|yet|yes|today)\b|(?:but )?not (?:this|that)(?: one)?\s*[.!]*$|(?:i'?ll )?pass\b|let me think\b|don'?t\b|do not\b|stop\b|wait\b|hold on\b|cancel\b|never ?mind\b|leave it\b|"
     r"forget it\b|rehne do\b|mat karo\b|maybe later\b|later\b)")
+_AFFIRM_HINDI = re.compile(r"^(?:(?:जी|हाँ|हां|ठीक है|बिल्कुल|(?:ऑर्डर )?कर दो|yes|haan|ok)(?:[\s,.!।]+|$))+$")
+_DENY_HINDI = re.compile(r"^(?:जी )?(?:नहीं|मत करो|रहने दो)[\s,.!।]*$")
 _LAUGH = re.compile(r"^(?:ha+[\s,.!]*){2,}$")  # a single "ha" is a Hindi yes
 # "don't remove the dosa", "dosa mat hatao": the user wants no change. "don't add peanuts" is a food to avoid instead.
 _DONT_CHANGE = re.compile(
@@ -115,6 +117,8 @@ class Parsed:
     question: bool = False
     # only from the LLM's reading (reader.py)
     by_llm: bool = False
+    form: Optional[dict] = None  # as the LLM sent it, kept when Genie has to ask something first
+    lifts: list[str] = field(default_factory=list)  # earlier limits the user takes back: budget, time, spice, food
     picks: bool = False  # chooses from the list Genie showed
     limits_only: bool = False  # "I can't handle heat": holds for the chat, asks for nothing
     whole_cart: bool = False  # "make the lot veg"
@@ -206,7 +210,7 @@ class Parsed:
 
     def summary(self) -> dict:
         """What was understood, for the LLM's context."""
-        skip = {"text", "affirm", "deny", "greeting", "thanks", "order_words", "question", "qty_edits", "by_llm", "accepts",
+        skip = {"text", "affirm", "deny", "greeting", "thanks", "order_words", "question", "qty_edits", "by_llm", "form", "accepts",
                 "open_question", "picks", "limits_only", "whole_cart", "new_cart"}
         return {f.name: getattr(self, f.name) for f in fields(self)
                 if f.name not in skip and getattr(self, f.name) not in (None, [], False)}
@@ -337,8 +341,8 @@ def _read_intent(p: Parsed, t: str) -> None:
     if _POLITE_REQUEST.search(s) and not re.search(r"\bcan i get it\b|\byou do\b", s):
         question = False
     p.question = question and not re.search(rf"\b(?:can|could|will|would) you (?:please )?(?:{_REMOVE}|change|swap|replace|make|leave)\b", s)
-    p.affirm = bool(_AFFIRM.match(s)) and not question and not _LAUGH.match(s)
-    p.deny = bool(_DENY.match(s)) and not p.affirm
+    p.affirm = bool(_AFFIRM.match(s) or _AFFIRM_HINDI.match(s)) and not question and not _LAUGH.match(s)
+    p.deny = bool(_DENY.match(s) or _DENY_HINDI.match(s)) and not p.affirm
     p.greeting = bool(re.fullmatch(r"(hi+|hello|hey+|namaste|hola|yo|good (morning|evening|afternoon))( genie| there)?[\s!.]*", s))
     p.thanks = bool(re.fullmatch(r"(thanks|thank you|thx|ty|shukriya|dhanyavaad)( so much| a lot| genie| bhai)?[\s!.]*", s))
     p.wants_help = bool(re.fullmatch(r"help( me)?[\s!.?]*|what (can|do) you do[\s?]*|how does this work[\s?]*", s))
@@ -387,6 +391,8 @@ def _read_intent(p: Parsed, t: str) -> None:
                  r"available |cheap |\w+ )*(restaurants?|places|options|menu|dishes|choices)\b", s) and not p.wants_cart:
         p.browse = True
         p.wants_menu = "menu" in s
+    elif re.search(r"^(?:please |can you |could you )?(?:show|list)(?: me| us)?\b(?!.*\b(?:cart|order|total|bill)\b)", s):  # "show me desserts"
+        p.browse = True
 
 
 def _read_question(p: Parsed, s: str) -> None:

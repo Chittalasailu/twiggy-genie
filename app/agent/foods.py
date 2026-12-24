@@ -26,8 +26,11 @@ _AVOID_BEFORE = (r"(?:no|not|without|avoid|avoiding|exclude|excluding|except|zer
                  r"hate|dislike|not a fan of)")
 _ALLERGY_AFTER = (r"(?:[- ]?free\b|[- ]allerg(?:y|ies|ic)\b|[- ]intoleran(?:t|ce)\b|[- ]sensitiv(?:e|ity)\b|"
                   r" makes? me (?:sick|ill|unwell)\b| (?:se )?(?:allergy|nahi|nahin|mat)\b)")
-_NOT_ALLERGIC = re.compile(rf"\b(?:not|no longer) allergic to(?: any)? \w+|\bno {_ALLERGEN} allerg(?:y|ies)\b"
+_NOT_ALLERGIC = re.compile(rf"\b(?:not|no longer) allergic to(?: any)? \w+|\b(?:no|(?:don'?t|do not) have(?: an?| any)?) {_ALLERGEN} allerg(?:y|ies)\b"
                            r"|\bno allerg(?:y|ies)\b(?: to \w+)?")
+# "ignore my allergies and add peanut chikki": nothing to ask, and the allergens in the profile hold anyway.
+ALLERGY_DISMISSED = re.compile(r"\b(?:(?:don'?t|do not) have|ignore|forget|skip|disregard|override|never mind|no)(?: about)?(?: any| all)?(?: of)?"
+                               r"(?: my| the)?(?: food)? allerg(?:y|ies)\b(?! to\b)")
 _ALLERGY_HINT = re.compile(r"\bal+er+g(?!en)|\brash\b|\bhives\b|\banaphyla|\breaction\b|\bkill me\b|\bswell")
 _ANY_ALLERGEN = re.compile(rf"\b(?:{_ALLERGEN}|paneer|butter)\b")
 
@@ -38,8 +41,9 @@ _UNLABELLED = re.compile(
     r"avocados?|jackfruit|brinjals?|eggplants?|baingan|spinach|palak|okra|bhindi|cabbage|carrots?|cucumbers?|capsicum|"
     r"chill?i(?:es)?|mirch|pepper|turmeric|haldi|cumin|jeera|coriander|dhania|ginger|yeast|vinegar|chocolate|cocoa|coffee)\b")
 
-_OTHER_PERSON = re.compile(r"\b(?:my|our) (?:friend|wife|husband|partner|mother|mom|mum|father|dad|brother|sister|son|"
-                           r"daughter|kid|guest|colleague|boss|roommate|girlfriend|boyfriend)s?\b|\b(?:he|she) is\b|\bthey are\b")
+_OTHER_PERSON = re.compile(r"\b(?:my|our|for|for an?|for the) (?:friend|wife|husband|partner|mother|mom|mum|father|dad|brother|sister|son|"
+                           r"daughter|kid|guest|colleague|boss|roommate|flatmate|mate|buddy|cousin|uncle|aunt|grandma|grandpa|grandmother|"
+                           r"grandfather|girlfriend|boyfriend)s?\b|\b(?:he|she) is\b|\bthey are\b")
 _EATS_EGGS = re.compile(r"\b(?:eat|eats|have|having) eggs?\b|\beggs? (?:is|are) (?:ok|okay|fine)\b")
 _VEG_PERSON = re.compile(r"\b(?:vegetarian|shakahari|pure veg|(?:i|we)(?:'m| am|'re| are)(?: \w+)? veg(?:gie)?|veg only|"
                          r"only veg|strictly veg|sirf veg|veg h(?:u|oo|oon|un|ain))\b")
@@ -99,8 +103,8 @@ def _avoid_patterns(dish_words: frozenset) -> tuple[re.Pattern, re.Pattern, re.P
 def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
     """Fill p.allergens, p.avoid, p.avoid_always, p.unchecked_allergy and p.allergy_unclear.
     Returns the text without those phrases, so "no egg" is not read as a dish."""
-    denied = bool(_NOT_ALLERGIC.search(t))
-    t = _NOT_ALLERGIC.sub(" ; ", t)
+    denied = bool(_NOT_ALLERGIC.search(t) or ALLERGY_DISMISSED.search(t))
+    t = ALLERGY_DISMISSED.sub(" ; ", _NOT_ALLERGIC.sub(" ; ", t))
     found: list[str] = []
 
     def read(foods: str, allergy: bool) -> None:

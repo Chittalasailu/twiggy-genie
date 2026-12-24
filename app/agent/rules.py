@@ -49,14 +49,16 @@ def is_dish(d: dict, query: str) -> bool:
 def as_option(d: dict) -> dict:
     """What the chat remembers of a dish it listed."""
     return {"dish_id": d["id"], "name": d["name"], "restaurant": d["_r_name"],
-            **{k: d[k] for k in ("eta_minutes", "veg_type", "jain_friendly")}}
+            **{k: d[k] for k in ("eta_minutes", "veg_type", "jain_friendly", "price", "spice_level")}}
 
 
 def narrowed(options: list[dict], p: Parsed) -> list[dict]:
     """The listed dishes that fit how the user describes their pick."""
     return [o for o in options if (not p.dish_query or is_dish(o, p.dish_query))
             and (not p.restaurant_query or words(p.restaurant_query) <= words(o["restaurant"]))
-            and (not p.request_diet or diet_allows(p.request_diet, o["veg_type"], o["jain_friendly"]))]
+            and (not p.request_diet or diet_allows(p.request_diet, o["veg_type"], o["jain_friendly"]))
+            and o["price"] <= (p.max_each or p.max_total or o["price"]) and o["eta_minutes"] <= (p.max_eta or o["eta_minutes"])
+            and (o["spice_level"] >= 3 if p.spice == "hot" else o["spice_level"] <= 2 if p.spice == "mild" else True)]
 
 
 def allowed(turn: Turn, d: dict) -> bool:
@@ -368,7 +370,7 @@ async def repeats_cart_line(turn: Turn) -> bool:
     """"2 masala dosa" with a masala dosa in the cart means two in total, not two more."""
     p, cart = turn.p, turn.cart_now()
     if (not p.dish_query or p.restaurant_query or p.max_total or p.max_each or p.max_eta or p.spice
-            or turn.state.get("start_over")):
+            or p.elsewhere or p.avoid_restaurant or turn.state.get("start_over")):
         return False
     line = next((i for i in cart["items"] if is_dish(i, p.dish_query)), None)
     if line is None:

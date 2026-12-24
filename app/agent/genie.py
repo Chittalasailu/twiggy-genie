@@ -1,15 +1,15 @@
 """Genie: Twiggy's ordering agent.
 
 Layering (outside in):
-1. Orchestrator (this file, code): reads the message with the deterministic parser, keeps the per-session state
-   machine, and makes the safety decisions itself: confirm before ordering, ask again above ₹2,000 / budget, refuse
+1. Orchestrator (this file, code): reads the message with the rule parser and, unless it is a simple one, the LLM
+   (reader.py), keeps the per-session state machine, and makes the safety decisions itself: confirm before ordering, ask again above ₹2,000 / budget, refuse
    allergen or diet conflicts, ask one clarifying question.
 2. Policy gate (Turn.call in turn.py): every tool call from any planner passes through it. place_order is only
    allowed when the orchestrator has just seen an explicit "yes" to the current preview; cart writes are checked
    against the session's allergens, diet, price and time limits before they reach the server.
-3. Planner: exact work (edits, questions, several named dishes, "my usual") runs in rules.py. Open-ended requests go
-   to an LLM with tool calling (any OpenAI-compatible API) or, with no key, to the rules planner. All of them use the
-   same Twiggy MCP tools over HTTP.
+3. Planner: code (rules.py) acts on every request that was understood. An LLM with tool calling (any OpenAI-compatible
+   API) runs only for messages the form can't express and for open questions. Both use the same Twiggy MCP tools over
+   HTTP.
 4. MCP server / commerce layer: re-checks diet, allergens, closed restaurants and confirmation ids.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ import copy
 import json
 import re
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import datetime
 from typing import Optional
 
@@ -128,7 +128,7 @@ async def handle(turn: Turn, mode: str) -> None:
         await turn.say(f"I'll leave out dishes with {foods} in the name. The menus have no label for {foods}, so ask the "
                        "restaurant about the other dishes.")
     if p.allergy_unclear:
-        await ask_allergy(turn, p.text)
+        await ask_allergy(turn, p.text, p.form)
         return
 
     # 1. "yes" acts on exactly one thing: the preview, or else Genie's last offer.
@@ -246,6 +246,8 @@ async def handle(turn: Turn, mode: str) -> None:
         st["start_over"] = True  # "dinner" - "north indian": a new idea in place of Genie's own pick, not on top of it
     if p.new_cart:
         st["start_over"] = True
+    if p.elsewhere and cart["items"] and not p.is_edit:  # "the same dosa from some other place"
+        p.avoid_restaurant = p.avoid_restaurant or cart["restaurant_name"].lower()
     set_limits(turn, cart, edit=editing)
 
     # 7. Refuse requests that conflict with allergens or diet, and offer safe alternatives.
@@ -308,9 +310,34 @@ async def read_with_llm(turn: Turn) -> None:
     turn.llm_left -= time.monotonic() - started
 
 
-async def ask_allergy(turn: Turn, original: str) -> None:
+def read_again(text: str, form: Optional[dict]) -> Parsed:
+    """An earlier message as it was understood then: the LLM's form if there is one, else the rule parser's reading."""
+    if form:
+        try:
+            return reader.to_parsed(form, parse(text), None)
+        except LlmError:
+            pass
+    return parse(text)
+
+
+def merged(request: Parsed, answer: Parsed) -> Parsed:
+    """The earlier request with what the answer to Genie's question adds. Only for a request the LLM read; the rule
+    parser reads both messages as one text."""
+    if request.limits_only:
+        return answer  # set_limits has stored those limits already
+    said = {f.name: getattr(answer, f.name) for f in fields(answer) if f.name in answer.summary()}
+    if answer.names_food:  # the food named last counts
+        said = {**{"dish_query": None, "items": [], "cuisine": None, "category": None}, **said}
+    out = replace(request, **said, limits_only=False, order_words=True, accepts=False, picks=False)
+    out.allergens = sorted({*request.allergens, *answer.allergens})
+    out.avoid = [*request.avoid, *answer.avoid]
+    return out
+
+
+async def ask_allergy(turn: Turn, original: str, form: Optional[dict] = None) -> None:
     """Nothing is ordered, added or offered until the user has said which food it is."""
     st = turn.state
+    st["allergy_form"] = form
     st["allergy_open"], st["pending"], st["offer"], st["options"], st["clarify"] = original, None, None, [], None
     turn.outcome = "clarify"
     await turn.say("Which food is the allergy to? For example \"I'm allergic to milk\". I'll keep it out of your order. If there is "
@@ -342,13 +369,16 @@ async def allergy_answered(turn: Turn) -> bool:
     question = p.asks or p.browse or "?" in said
     wants_dish = (p.order_words or p.quantity or p.items) and not allergy_words(said)  # "just get me a dosa" does not answer it
     if not stated and (question or wants_dish or not foods) or re.match(r"not (?:to|allergic)\b", said):
-        await ask_allergy(turn, original)
+        await ask_allergy(turn, original, st["allergy_form"])
         return False
     turn.p = both = parse(f"{original}. " + (said if stated else "allergic to " + " and ".join(foods)))
-    if turn.with_answer and (turn.with_answer.has_request or turn.with_answer.is_edit):
-        turn.p = turn.with_answer  # the LLM was told what the question was about
-        turn.p.avoid += both.avoid
-        turn.p.accepts = False
+    before = read_again(original, st["allergy_form"]) if st["allergy_form"] else both
+    for reading in (turn.with_answer, before):  # the LLM was told what the question was about
+        if reading and reading is not both and (reading.has_request or reading.is_edit or reading.limits_only):
+            turn.p = reading
+            turn.p.avoid += [f for f in both.avoid if f not in turn.p.avoid]
+            turn.p.accepts = False
+            break
     turn.p.allergens = sorted({*both.allergens, *p.allergens})
     turn.p.unchecked_allergy = both.unchecked_allergy or p.unchecked_allergy
     turn.p.avoid_always = list(dict.fromkeys([*both.avoid_always, *p.avoid_always]))
@@ -371,7 +401,7 @@ async def plan(turn: Turn, mode: str) -> None:
         await plan_llm(turn)
     except LlmError as exc:
         turn.llm_errors.append(str(exc)[:300])
-        await turn.emit({"type": "notice", "message": f"LLM unavailable ({str(exc)[:500]}); answered without it."})
+        await turn.emit({"type": "notice", "message": "LLM unavailable: Genie's AI model is busy, so this is answered without it."})
         before = {i["dish_id"]: i["quantity"] for i in turn.cart_before["items"]}
         # If it had already added a dish, planning again could add it twice: preview that cart instead.
         if any(i["quantity"] > before.get(i["dish_id"], 0) for i in turn.cart_now()["items"]):
@@ -397,21 +427,30 @@ def remember_limits(turn: Turn) -> None:
 def set_limits(turn: Turn, cart: dict, edit: bool) -> None:
     """Price, time, spice and "no paneer" belong to the latest request; an edit keeps those it doesn't replace."""
     p, c = turn.p, turn.c
+    always = c["standing"]
+    for topic in [*p.lifts, *(["spice"] if p.limits_only and p.spice == "hot" else [])]:  # "spicy is fine" asks for nothing hot
+        for k in {"budget": ("max_total", "max_each"), "time": ("max_eta",), "spice": ("spice",), "food": ("avoid",)}[topic]:
+            always.pop(k, None)
     if p.limits_only:
-        c["standing"].update({k: getattr(p, k) for k in ("max_total", "max_each", "max_eta", "min_rating", "spice") if getattr(p, k)})
+        always.update({k: getattr(p, k) for k in ("max_total", "max_each", "max_eta", "min_rating") if getattr(p, k)})
+        always.update({"spice": "mild"} if p.spice == "mild" else {})
+        always.update({"avoid": sorted({*always.get("avoid", []), *p.avoid})} if p.avoid else {})
+    named = words(" ".join([p.dish_query or "", *(i.dish for i in p.items)]))  # asking for a disliked dish by name is fine
+    disliked = [f for f in always.get("avoid", []) if not words(f) & named]
+
+    def limit(k: str):
+        return getattr(p, k) or always.get(k)
+
     if not edit:
-        for k, v in c["standing"].items():
-            if not getattr(p, k):
-                setattr(p, k, v)
-        c.update(max_total=p.max_total, max_each=p.max_each, max_eta=p.max_eta, min_rating=p.min_rating, spice=p.spice,
-                 request_diet=p.request_diet, avoid=list(p.avoid), avoid_restaurant=p.avoid_restaurant)
+        c.update(max_total=limit("max_total"), max_each=limit("max_each"), max_eta=limit("max_eta"), min_rating=limit("min_rating"),
+                 spice=limit("spice"), request_diet=p.request_diet, avoid=[*p.avoid, *disliked], avoid_restaurant=p.avoid_restaurant)
     else:
-        c["avoid"] = sorted(set(c["avoid"]) | set(p.avoid))
+        c["avoid"] = sorted({*c["avoid"], *p.avoid, *disliked} - (set(always.get("avoid", [])) - set(disliked)))
         c["max_eta"], c["avoid_restaurant"] = p.max_eta or c["max_eta"], p.avoid_restaurant
         if p.max_total or p.max_each or p.add_more or p.qty_edit:  # a new quantity or dish overrides an earlier price cap
-            c["max_total"], c["max_each"] = p.max_total, p.max_each
+            c["max_total"], c["max_each"] = limit("max_total"), limit("max_each")
         if p.add_more or p.dish_query:
-            c["spice"] = p.spice
+            c["spice"] = limit("spice")
         if p.request_diet or p.dish_query:
             c["request_diet"] = p.request_diet
     adds = p.add_more or not edit
@@ -459,6 +498,13 @@ async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
         if p.names_food and turn.outcome in ("cancelled", "declined"):
             await turn.say("Now tell me what you'd like to order instead.")
     elif p.deny and not (p.is_edit or p.has_request or p.states_limits or p.asks or p.browse or p.custom):
+        cart = turn.cart_now()
+        if offer and cart["items"] and not turn.prior_pending:  # no to the offer, not to the cart
+            st["clarify"] = None
+            await turn.say("Okay, your cart stays as it is.")
+            await turn.call("preview_order")
+            await finish_cart(turn)
+            return True
         turned_down = turn.prior_pending or offer
         turn.prior_pending = None
         st["start_over"] = True
@@ -488,6 +534,7 @@ async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
         turn.cart_changed, turn.prior_pending, st["last_dish"], st["clarify"] = False, None, None, None
         turn.outcome = "info"
         if p.names_food:
+            await turn.say("Cart cleared.")
             return False
         await turn.say("Cart cleared." + ("" if st["allergy_open"] else " What would you like instead?"))
     elif not p.names_food and (p.wants_track or ("eta" in p.asks and st["last_order_id"] and not turn.cart_now()["items"])):
@@ -608,6 +655,8 @@ def asked_about(p: Parsed, offer: Optional[dict], options: list[dict]) -> list[d
 async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool:
     """The user chose something Genie just showed: "make it two", "yes, add it", "the second one", "the jeera rice"."""
     p = turn.p
+    if p.open_question:
+        return False
     if offer:
         items = offer.get("items") or [offer]
         edit = p.qty_edit
@@ -639,7 +688,7 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
     pick = None
     if p.picks and not p.option:  # "the veg one", "the quickest biryani"
         options = rules.narrowed(options, p) or options
-    if p.picks and p.fast:
+    if p.picks and p.fast and options:
         pick = min(options, key=lambda o: o.get("eta_minutes") or 0)
     elif p.cheap and (p.picks or not p.names_food) and not (p.by_llm and p.browse) and (p.by_llm or re.search(r"\bcheapest\b|\bsabse sast", p.text.lower())):
         with session_scope() as db:
@@ -654,9 +703,9 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
         if p.dish_query and not rules.is_dish(pick, p.dish_query):  # "a chicken biryani from the first one"
             p.restaurant_query = pick["restaurant"].lower()
             return False
-    elif p.dish_query and not p.restaurant_query and not p.browse and not p.asks:
+    elif p.dish_query and (p.picks or not p.restaurant_query) and not p.browse and not p.asks:
         pick = next((o for o in options if rules.is_dish(o, p.dish_query)), None)
-    elif not p.has_request and (how_many or p.accepts or not p.by_llm and takes and takes["it"] and not re.search(r"\bthink\b", p.text.lower())):
+    elif (p.picks or not p.has_request) and (how_many or p.accepts or not p.by_llm and takes and takes["it"] and not re.search(r"\bthink\b", p.text.lower())):
         if len({rules.base_name(o["name"]) for o in options}) > 1:
             turn.state["options"] = options
             await turn.say("Which one should I add: " + ", ".join(o["name"] for o in options) + "?")
@@ -678,7 +727,7 @@ def read_answer(turn: Turn) -> bool:
     if asked.get("which"):  # "remove it" - "which dish?" - "the idli"
         dish = p.dish_query
         if dish and not p.is_edit:
-            original = parse(asked["original"])
+            original = read_again(asked["original"], asked.get("form"))
             original.remove_targets = [dish if t == "it" else t for t in original.remove_targets]
             if original.qty_edit:
                 original.qty_edit = original.qty_edit._replace(target=dish)
@@ -696,7 +745,8 @@ def read_answer(turn: Turn) -> bool:
         return False
     if p.by_llm:
         return True  # it was told what the question was about
-    turn.p = parse(asked["original"] + ". " + p.text)
+    turn.p = (merged(read_again(asked["original"], asked["form"]), p) if asked.get("form")
+              else parse(asked["original"] + ". " + p.text))
     turn.p.affirm = turn.p.deny = False
     remember_limits(turn)
     return True
@@ -710,15 +760,17 @@ async def vague(turn: Turn, mode: str, cart: dict, removed: list[dict], clarifie
         set_limits(turn, cart, edit=bool(cart["items"]))
         if cart["items"]:
             if not removed:
-                if p.limits_only and not p.states_limits:
+                if p.limits_only and p.lifts and not p.states_limits:
+                    await turn.say("Okay, that limit is gone.")
+                elif p.limits_only and not p.states_limits:
                     await turn.say("Noted for anything I add from now on.")
                 elif p.states_limits:
                     await turn.say("Noted. Everything in your cart fits that.")
                 await turn.call("preview_order")
             await finish_cart(turn)
         else:
-            await turn.ask(("Noted, I'll keep to that. " if p.states_limits or p.limits_only else "") + "What would you like: a dish, a cuisine or a budget?")
-    elif p.custom:
+            await turn.ask(("Okay, that limit is gone. " if p.lifts else "Noted, I'll keep to that. " if p.states_limits or p.limits_only else "") + "What would you like: a dish, a cuisine or a budget?")
+    elif p.custom or p.scheduled:  # already answered above
         turn.outcome = "info"
         if not cart["items"]:
             await turn.say("What would you like to eat?")
@@ -829,7 +881,7 @@ async def present_preview(turn: Turn) -> None:
 async def keep_open_offer(turn: Turn, offer: Optional[dict], options: list[dict]) -> None:
     """A question or a "thanks" does not turn down what Genie proposed before it."""
     p, st = turn.p, turn.state
-    small_talk = p.asks or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change
+    small_talk = p.asks or p.open_question or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change
     if (not small_talk or turn.outcome not in ("info", "tracked") or turn.cart_changed or p.wants_clear
             or st["offer"] or st["options"] or st["pending"]):
         return
@@ -930,6 +982,10 @@ async def answer_openly(turn: Turn) -> None:
                        "label and rating of a dish.")
 
 
+# Only code places orders, after a yes. An LLM may still write that it did.
+_CLAIMS_ORDER = re.compile(r"\border(?:ed)?\b[^.!?\n]{0,30}\b(?:placed|confirmed)\b|\b(?:placed|confirmed) (?:your|the) order\b|\bon (?:its|the) way\b", re.I)
+
+
 async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
     st, c = turn.state, turn.c
     context = {
@@ -1001,6 +1057,8 @@ async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
     else:
         if not turn.cart_changed:
             raise LlmError(f"no answer after {config.MAX_AGENT_STEPS} steps")
+    if not st["last_order_id"] and _CLAIMS_ORDER.search("".join(turn.texts)):
+        await turn.say("To be clear: nothing is ordered yet.")
     if not turn.previewed and not turn.cart_changed:
         st["llm_asked"] = "".join(turn.texts).strip().endswith("?")
         turn.outcome = "question" if st["llm_asked"] else "info"
