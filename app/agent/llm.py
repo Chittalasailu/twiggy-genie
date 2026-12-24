@@ -37,7 +37,7 @@ class LlmTimeout(LlmError):
 
 
 class LlmBusy(LlmTimeout):
-    """HTTP 503, "high demand": comes back at once and is usually over in seconds, so it is worth a second try."""
+    """HTTP 503, "high demand": comes back at once and is usually over in seconds, so it is worth another try."""
 
 
 # Model fallback plus a circuit breaker per model. Models are tried in order (LLM_MODEL, then
@@ -46,7 +46,8 @@ class LlmBusy(LlmTimeout):
 # one slow call, not one per message. When every model is paused or failing, LlmError reaches Genie, which goes on
 # with the rule parser and the rules planner.
 _paused_until: dict[str, float] = {}
-BUSY_WAIT_SECONDS = 0.5
+BUSY_WAIT_SECONDS = 0.7
+BUSY_RETRIES = 2
 MIN_ATTEMPT_SECONDS = 1.0  # with less time left than this, don't start another model
 
 
@@ -108,7 +109,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
     if not available:
         raise LlmError(f"LLM paused for {llm_paused_for():.0f}s after recent failures of every model")
     errors = []
-    for model in available:  # grows by a model that was only busy: one more try, after the others
+    for model in available:  # grows by a model that was only busy: two more tries, after the others
         left = None if deadline is None else deadline - time.monotonic()
         if left is not None and left < MIN_ATTEMPT_SECONDS:
             errors.append("time limit for this message reached")
@@ -130,7 +131,7 @@ async def stream_chat(messages: list[dict], tools: list[dict], on_text, prefer: 
         except LlmError as exc:
             _trip(model, exc)
             errors.append(f"{model}: {exc}")
-            if isinstance(exc, LlmBusy) and available.count(model) == 1:
+            if isinstance(exc, LlmBusy) and available.count(model) <= BUSY_RETRIES:
                 available.append(model)
                 await asyncio.sleep(BUSY_WAIT_SECONDS)
             if streamed["any"]:

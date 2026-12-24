@@ -293,8 +293,10 @@ async def read_with_llm(turn: Turn) -> None:
         "has_placed_an_order": bool(st["last_order_id"]),
     }
     started = time.monotonic()
+    fallback = set(turn.p.summary()) - {"quantity"}  # with nothing to fall back on, the LLM gets all the time there is
+    seconds = min(config.LLM_READ_SECONDS, turn.llm_left) if fallback else turn.llm_left
     try:
-        read, reply = await reader.read(turn.p, context, st["messages"], min(config.LLM_READ_SECONDS, turn.llm_left))
+        read, reply = await reader.read(turn.p, context, st["messages"], seconds)
         turn.count(reply)
         if st["allergy_open"]:  # only the food matters now, and nothing the LLM says can close the question by itself
             turn.with_answer = read
