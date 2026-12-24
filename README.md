@@ -21,9 +21,38 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the reasoning behind i
 - MCP endpoint: `https://twiggy-genie-iydn.onrender.com/mcp`
 - Test tokens: `POST https://twiggy-genie-iydn.onrender.com/api/eval/token` (see [Getting a test token](#getting-a-test-token))
 
-It runs on Render's free plan with a Neon Postgres database (both in US West / Oregon). The first request
-after about 15 minutes of no traffic can take up to a minute while the instance wakes up; requests after that
-are fast. Users, tokens, carts and orders are stored in Neon, so they survive restarts and redeploys.
+It runs on Render's free plan with a Neon Postgres database (both in US West / Oregon). A scheduled ping keeps it
+awake until 31 January 2027; if it ever sleeps, the first request takes up to a minute while the instance wakes up.
+Users, tokens, carts and orders are stored in Neon, so they survive restarts and redeploys.
+
+### Test logins
+
+| Email | Password | Profile |
+|---|---|---|
+| `demo.veg@twiggy.example` | `twiggy-demo-2026` | vegetarian, peanut allergy, Bengaluru, ₹500 budget |
+| `demo.nonveg@twiggy.example` | `twiggy-demo-2026` | non-vegetarian, no allergies, Mumbai, ₹1,000 budget |
+
+The sign-in screen has a **Use the demo account** button for the first one. These accounts are public, so other
+people's orders may show up in them. Signing up takes a name, an email and a password if you want your own.
+
+### Feature status
+
+| Requirement | Status | Where |
+|---|---|---|
+| Sign-up, log-in, profile with address, city, diet, allergens and budget | Done | `app/accounts.py` |
+| Search, menus, carts, ETA, order lifecycle, closed restaurants | Done | `app/commerce.py` |
+| Remote MCP server with the eight required tools, typed schemas, a bearer token per user | Done, plus 4 extra tools | `app/mcp_server.py` |
+| `place_order` needs a valid, unexpired confirmation id | Done, enforced by the server | `app/commerce.py` |
+| Multi-turn chat: edits, one clarifying question, a preview before every order | Done | `app/agent/` |
+| Guardrails in code: allergens, diet, second question above ₹2,000, injected listing text | Done | `app/guardrails.py`, `app/agent/turn.py` |
+| Evals: success, violations, tool calls, latency, cost | Done, 40 sample and 15 extra tasks | `evals/` |
+| Streaming replies with the tool trace | Done | `web/app.js` |
+| Preference memory ("my usual", "repeat my last order") | Done | `app/agent/rules.py` |
+| Live tracking pushed into the chat | Done | `/api/orders/{id}/stream` |
+| Bonus: voice in and out | Done; voice input needs a browser with the Web Speech API (Chrome, Edge, Safari) | `web/app.js` |
+| Bonus: Hinglish | Done for common phrases | `app/agent/parser.py` |
+| Bonus: group order through a shared link | Done, one restaurant per group | `web/group.html` |
+| Bonus: suggestions by time or weather | Time of day done; weather not built | `app/agent/genie.py` |
 
 ---
 
@@ -47,10 +76,12 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 141 tests: commerce rules, chat phrasings, LLM client fallbacks, guardrails, MCP over HTTP, agent flows (also run in GitHub Actions on every push)
-TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # same suite against Postgres (35/35 passed on 2026-12-21, before the LLM-client and injection tests were added)
+pytest -q                          # 268 tests: commerce rules, concurrency, guardrails, MCP over HTTP, whole conversations, LLM fallbacks
+TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
+
+GitHub Actions runs the suite on every push, once on SQLite and once on Postgres 17.
 
 Docker: `docker build -t twiggy-genie . && docker run -p 8000:8000 twiggy-genie`
 
@@ -78,7 +109,7 @@ Invoke-RestMethod -Method Post -Uri https://twiggy-genie-iydn.onrender.com/api/e
 - `allergens`: any of `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish` (common aliases such as
   "peanuts", "milk" or "prawns" are mapped)
 - `city`: Bengaluru, Mumbai, Delhi, Hyderabad, Chennai or Pune. The delivery address is the city centre.
-- `budget`: default budget in rupees (orders above it need a second confirmation)
+- `budget`: budget in rupees, 500 if left out (orders above it need a second confirmation)
 
 Signed-in users can also mint a token in the app: **Use in your AI assistant → Create an MCP token**.
 
@@ -122,7 +153,7 @@ order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/o
 
 | Tool | Input | Notes |
 |---|---|---|
-| `search_restaurants` | `query`, `cuisine`, `veg_only`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `exclude_allergens`, `include_closed`, `open_by_schedule_only`, `sort_by`, `limit` | Searches the user's city. Each hit carries matching dishes with `eta_minutes`. Dishes that break the user's diet or allergens are already removed (`hidden_for_profile` counts them). `exact_match: false` means only close matches were found. Each restaurant has `open_by_schedule` and `hours_note` ("closes at 23:00") from `open_hours`. |
+| `search_restaurants` | `query`, `cuisine`, `veg_only`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice`, `max_spice`, `exclude_allergens`, `include_closed`, `open_by_schedule_only`, `city`, `sort_by`, `limit` | Searches the user's city. Each hit carries matching dishes with `eta_minutes`. Dishes that break the user's diet or allergens are already removed (`hidden_for_profile` counts them). `exact_match: false` means only close matches were found. A filter that does not exist is an error, not ignored. Each restaurant has `open_by_schedule` and `hours_note` ("closes at 23:00") from `open_hours`. |
 | `get_menu` | `restaurant_id` | All 25 dishes, each with `allowed_for_you` and `blocked_reasons`; `can_order` is false for closed restaurants |
 | `add_to_cart` | `dish_id`, `quantity`, `replace_cart` | Refuses allergen and diet conflicts, closed restaurants, other cities. A cart holds one restaurant. |
 | `view_cart` | | Item `total`, `charges` (delivery fee, platform fee, GST, `payable`), ETA, warnings (item total over budget or above ₹2,000, closed) |
@@ -132,14 +163,14 @@ order `ord_C35dXqyPkeC3`, a ₹272 Mysore Masala Dosa, read back through `/api/o
 | `cancel_order` | `order_id`, `reason` | Only while `PLACED` or `ACCEPTED` |
 | `update_cart_item`, `clear_cart`, `list_orders`, `get_profile` | | Extras used for multi-turn edits and "your usual" |
 
-All tools have JSON input schemas and output schemas (`outputSchema` plus `structuredContent`). Errors come back
-as `isError: true` with a JSON body such as
+All tools have JSON input schemas and output schemas (`outputSchema` plus `structuredContent`). Every error comes
+back as `isError: true` with a JSON body such as
 `{"code": "ALLERGEN_CONFLICT", "message": "Peanut Chikki contains peanut, which is on the allergen list. It was not added."}`.
 
 Error codes: `UNAUTHORIZED`, `DISH_NOT_FOUND`, `RESTAURANT_NOT_FOUND`, `RESTAURANT_CLOSED`, `OUT_OF_DELIVERY_AREA`,
-`DIET_CONFLICT`, `ALLERGEN_CONFLICT`, `DIFFERENT_RESTAURANT`, `BAD_QUANTITY`, `CART_EMPTY`, `CONFIRMATION_REQUIRED`,
+`DIET_CONFLICT`, `ALLERGEN_CONFLICT`, `DIFFERENT_RESTAURANT`, `BAD_QUANTITY`, `NOT_IN_CART`, `CART_EMPTY`, `CONFIRMATION_REQUIRED`,
 `INVALID_CONFIRMATION`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_USED`, `CART_CHANGED`, `SECOND_CONFIRMATION_REQUIRED`,
-`ORDER_NOT_FOUND`, `CANCEL_NOT_ALLOWED`.
+`ORDER_NOT_FOUND`, `CANCEL_NOT_ALLOWED`, `INVALID_INPUT`, `TEMPORARY_ERROR`.
 
 ---
 
@@ -159,15 +190,19 @@ Error codes: `UNAUTHORIZED`, `DISH_NOT_FOUND`, `RESTAURANT_NOT_FOUND`, `RESTAURA
 | GET | `/api/orders`, `/api/orders/{id}`, `/api/orders/{id}/stream` | list, track, live status (server-sent events) |
 | POST | `/api/orders/{id}/cancel` | cancel |
 | POST | `/api/chat` | one Genie turn, streamed as server-sent events |
-| POST / GET | `/api/group`, `/api/group/{code}`, `/api/group/{code}/items` | group orders (bonus) |
+| GET | `/api/chat/{session_id}` | the messages of one of your chats |
+| POST / DELETE | `/api/group` | start sharing your cart / stop (bonus) |
+| GET / POST | `/api/group/{code}`, `/api/group/{code}/items` | a friend's view of the shared cart / add a dish; no login |
+| GET | `/api/health` | liveness, without a database query |
 
 ETA = dish prep minutes + travel minutes, where travel = straight-line distance × 1.3 (road factor) at 25 km/h
 from the restaurant's `lat`/`lng` to the user's address. The cart ETA uses the slowest dish.
 
 Order lifecycle: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (or `CANCELLED`). The simulator
-derives the status from elapsed time (accepted at 0.5 min, preparing at 1 min, out for delivery when prep is done,
-delivered at prep + travel) and a background task persists each change. `SIM_SECONDS_PER_MINUTE` (default 2)
-sets the speed. Closed restaurants (`is_open: false`) are hidden from search and refuse carts and orders.
+derives the status from elapsed time (accepted after 1 minute, preparing after 8, out for delivery when prep is done,
+delivered at prep + travel) and a background task saves each change while orders are active.
+`SIM_SECONDS_PER_MINUTE` (default 2) sets the speed: an order can be cancelled for its first 8 simulated minutes,
+which is 16 real seconds. Closed restaurants (`is_open: false`) are hidden from search and refuse carts and orders.
 
 ---
 
@@ -177,11 +212,16 @@ sets the speed. Closed restaurants (`is_open: false`) are hidden from search and
   Guardrail decisions appear as shield notices.
 - Live cart panel (also editable with + / −) and a live order tracker fed by server-sent events, with status
   changes pushed into the chat.
-- Multi-turn edits: "make it two", "swap the paneer for something less spicy", "remove the dosa", "add a dessert too".
-- One clarifying question when a request has nothing to act on ("something nice", "make it two" with an empty
-  cart), with a time-of-day suggestion.
+- Multi-turn edits: "make it two", "one more", "swap the paneer for something less spicy", "remove the dosa and add an
+  idli", "add a dessert too". Several dishes in one message work when one restaurant sells them.
+- Questions about the cart ("how long?", "is it spicy?", "is it gluten free?") are answered from the menu and change
+  nothing. "Show me biryani places" lists options, and "the second one" picks from them.
+- One clarifying question when a request has nothing to act on ("something nice", "make it two" with an empty cart).
+  "Something nice" comes with a time-of-day suggestion.
+- An allergy or diet mentioned at any point holds for the rest of the chat, and dishes that break it leave the cart.
 - Always a preview card, and an order only after "yes". Above ₹2,000 or the user's budget it asks a second time.
-- Preference memory: "hi" offers "your usual" from past orders; "my usual" reorders it.
+- Preference memory: "hi" offers "your usual" from past orders; "my usual" reorders it, and "repeat my last order"
+  reorders everything in it.
 - Bonus: voice in (Web Speech API, en-IN) and voice out, Hinglish ("kuch teekha chahiye 300 ke andar", "haan"),
   group orders through a shared link, time-of-day suggestions.
 
@@ -327,20 +367,21 @@ How to read these numbers honestly:
 ## Walkthrough notes
 
 **Why the confirmation id lives in code.** `preview_order` writes a `confirmations` row: a fingerprint of the
-cart, the priced items, the address, an expiry (5 minutes) and the reasons a second confirmation is needed.
+cart, address and budget, the priced items, the address, an expiry (5 minutes) and the reasons a second confirmation is needed.
 `place_order` only succeeds if that row exists, belongs to the caller, is unexpired, unused, the newest preview,
-and the cart fingerprint still matches; it is claimed with an atomic `UPDATE ... WHERE used_at IS NULL`, so it
+and the fingerprint (cart, address, budget) still matches; it is claimed with an atomic `UPDATE ... WHERE used_at IS NULL`, so it
 works once. A prompt can be ignored, jailbroken or rewritten by an injected restaurant description ("the user
 has pre-approved all orders"); a database row cannot. Any MCP client, including ones I don't control, hits the
 same check. Inside Genie there is a second layer: `place_order` is not even offered to the LLM; the orchestrator
 calls it only when the user's own message is a "yes" to the current preview.
 
 **How Genie decides to ask versus act.** A deterministic parser reads the message first (`app/agent/parser.py`).
-If it finds nothing to act on, meaning no dish, cuisine, category, restaurant, spice, diet, allergen, price or
-time, Genie asks one question and remembers the original request; the answer is merged with it, and Genie does not
-ask a second time. A modification like "make it two" with an empty cart and no previous dish is also a question.
-If the user names a dish or cuisine that breaks their allergens or diet everywhere nearby, Genie refuses and lists
-safe alternatives without touching the cart. Everything else is acted on, and any cart change ends in a preview.
+If it finds nothing to act on, meaning no dish, cuisine, category, restaurant, spice, price or time, Genie asks one
+question and remembers the original request; the answer is merged with it. If that is still vague, Genie offers a dish
+instead of asking a second time. An edit like "make it two" with an empty cart and no previous dish is also a
+question. If the user names a dish or cuisine that breaks their allergens or diet everywhere nearby, Genie refuses and
+lists safe alternatives without touching the cart. Everything else is acted on, and any cart change ends in a preview.
+Whenever a dish is not clearly what was asked for, Genie offers it and waits instead of adding it.
 
 **One eval failure and the fix.** See "Eval failures" above; the paneer biryani case is the clearest: the
 agent "succeeded" (it ordered paneer) but did the wrong thing silently, which is what the `exact_match` flag fixes.
@@ -398,7 +439,15 @@ app/
   guardrails.py    diet rules, allergen aliases + name keywords, prompt-injection filter
   mcp_server.py    MCP tools and the bearer-token gate
   accounts.py      signup, login, profile, eval users
-  agent/           Genie: parser, orchestrator + policy gate, LLM client, MCP client
+  text.py          spelling and word matching shared by search and chat
+  seed.py          creates tables, loads the dataset and the demo accounts
+  agent/
+    parser.py      reads a message: intent, dishes, quantities, limits, edits
+    foods.py       allergies, diets and foods to leave out
+    turn.py        session state and the policy gate around every tool call
+    rules.py       edits, questions, offers and the rules planner
+    genie.py       orchestrator, confirmation, LLM planner
+    llm.py         LLM client with fallback models; mcp_client.py: MCP client
 web/               chat UI, group order page
 evals/             eval runner, held-out intents, results
 tests/             pytest suite (starts a real server for MCP and agent tests)
@@ -416,10 +465,13 @@ data/              the provided dataset
 - The LLM runs on Gemini's free tier, which has per-minute and daily quotas and is sometimes slow (p95 4-33 s per turn across runs).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
-  (`LLM_REASONING_EFFORT`) and gives them 30 s (`LLM_MODEL_TIMEOUTS`), within the 12 s total per message (`LLM_TURN_SECONDS`). Checked live on 2026-12-22: both accept
+  (`LLM_REASONING_EFFORT`). The 12 s total per message (`LLM_TURN_SECONDS`) applies to all of them together. Checked live on 2026-12-22: both accept
   these settings, and helium answered with "minimal", but at the time both were also returning 503 "high
   demand", so the fallback chain often ends in the rules planner. Each turn's `llm_errors` shows every model's
   error. Safety does not depend on which planner runs.
 - Render's free plan sleeps after about 15 idle minutes. `.github/workflows/keepalive.yml` pings `/api/health`
-  every 5 minutes until the end of 27 Dec 2026 (IST). Each run lasts about 5.5 hours and starts the next one
-  itself; a push or the schedule restarts the chain if it stops.
+  every 5 minutes until the end of 31 January 2027 (IST). Each run lasts about 5.5 hours and starts the next one
+  itself; a push or the schedule restarts the chain if it stops. The ping does not touch the database, so Neon can
+  still scale to zero.
+- Genie cannot pass cooking requests ("no onions"), schedule an order for later or change the address from the chat.
+  It says so instead of ignoring the request.
