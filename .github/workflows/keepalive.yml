@@ -1,7 +1,7 @@
 name: keep-alive
 
 # Render's free plan sleeps after ~15 idle minutes and the next request can take up to a minute.
-# While the evaluation window is open (until 27 Dec 2026, 23:59 IST) one run pings /api/health every 5 minutes
+# The live link has to stay up until 31 Jan 2027, so until then (23:59 IST) one run pings /api/health every 5 minutes
 # for about 5.5 hours, then starts the next run itself (workflow_dispatch is the one event GITHUB_TOKEN may
 # trigger). A push or the schedule restarts the chain if it ever stops.
 on:
@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 345
     env:
       URL: https://twiggy-genie-iydn.onrender.com/api/health
-      WINDOW_END: "2026-12-27T18:29:59Z"
+      WINDOW_END: "2027-01-31T18:29:59Z"
     steps:
       - name: Ping /api/health every 5 minutes
         run: |
@@ -43,5 +43,5 @@ jobs:
           if [ "$(date -u +%s)" -lt "$(date -u -d "$WINDOW_END" +%s)" ]; then
             gh workflow run keepalive.yml --repo "$GITHUB_REPOSITORY" --ref main
           else
-            echo "Evaluation window is over; not starting another run."
+            echo "The window is over; not starting another run."
           fi
