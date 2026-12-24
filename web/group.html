@@ -30,11 +30,13 @@
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     $("#friend").value = localStorage.getItem("twiggy_friend") || "";
 
+    const UNREACHABLE = "Can't reach Twiggy right now. Trying again…";
     let shown = "";
     async function load() {
       const r = await fetch(`/api/group/${encodeURIComponent(code)}`).catch(() => null);
       const d = await r?.json().catch(() => null);
-      if (!d) { $("#err").textContent = "Can't reach Twiggy right now. Trying again…"; return; }
+      if (!d || r.status >= 500 || r.status === 429) { $("#err").textContent = UNREACHABLE; return; }
+      if ($("#err").textContent === UNREACHABLE) $("#err").textContent = ""; // keep errors from adding a dish
       if (!r.ok) {
         $("#title").textContent = d.message || "This link is not active";
         $("#rules").textContent = $("#cart").textContent = $("#menu").textContent = "";

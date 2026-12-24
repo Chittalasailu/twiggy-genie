@@ -20,6 +20,8 @@
     </nav>
   </header>
 
+  <p class="offline" id="offline" role="status" hidden>Can't reach Twiggy right now. Trying again…</p>
+
   <!-- Auth -->
   <main id="authView" class="auth" hidden>
     <section class="auth-card">
@@ -49,7 +51,7 @@
             <option value="veg">Vegetarian</option><option value="jain">Jain</option>
             <option value="eggetarian">Eggetarian</option><option value="nonveg" selected>Non-vegetarian</option>
           </select></label>
-          <label>Default budget (₹) <input name="budget" type="number" min="50" value="500"></label>
+          <label>Default budget (₹) <input name="budget" type="number" min="50" value="500" required></label>
         </div>
         <fieldset class="allergens"><legend>Allergies</legend><div class="allergen-list" data-allergens></div></fieldset>
         <button class="primary" type="submit">Create account</button>
@@ -65,9 +67,10 @@
     <section class="chat" aria-label="Chat with Genie">
       <div class="messages" id="messages" aria-live="polite"></div>
       <div class="suggestions" id="suggestions"></div>
+      <p class="error small" id="limitNote" role="status" hidden>Messages can be up to 2,000 characters. Please shorten yours.</p>
       <form class="composer" id="composer">
         <button type="button" class="icon" id="btnMic" title="Speak your order" aria-label="Speak your order">🎤</button>
-        <textarea id="input" rows="1" placeholder="e.g. something spicy under ₹300 in 30 minutes, no peanuts" aria-label="Message"></textarea>
+        <textarea id="input" rows="1" maxlength="2000" placeholder="e.g. something spicy under ₹300 in 30 minutes, no peanuts" aria-label="Message"></textarea>
         <button type="button" class="icon" id="btnSpeak" title="Read replies aloud" aria-pressed="false" aria-label="Read replies aloud">🔈</button>
         <button class="primary" type="submit" id="btnSend">Send</button>
       </form>
@@ -109,7 +112,7 @@
           <option value="veg">Vegetarian</option><option value="jain">Jain</option>
           <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option>
         </select></label>
-        <label>Default budget (₹) <input name="budget" type="number" min="50"></label>
+        <label>Default budget (₹) <input name="budget" type="number" min="50" required></label>
       </div>
       <fieldset class="allergens"><legend>Allergies</legend><div class="allergen-list" data-allergens></div></fieldset>
       <p class="error" id="profileError" role="alert"></p>

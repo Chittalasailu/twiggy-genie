@@ -13,6 +13,8 @@ const SUGGESTIONS = [
   "Where is my order?",
 ];
 
+const UNREACHABLE = "Can't reach Twiggy right now. Please try again.";
+
 const $ = (sel) => document.querySelector(sel);
 const state = {
   token: localStorage.getItem("twiggy_token"),
@@ -30,7 +32,7 @@ async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   const owner = state.token;
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(path, { ...opts, headers });
+  const res = await fetch(path, { ...opts, headers }).catch(() => { throw new Error(UNREACHABLE); });
   const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (owner !== state.token) return new Promise(() => {}); // it was for a user who has logged out: show it to nobody
   if (!res.ok) {
@@ -69,7 +71,7 @@ async function* sse(response) {
   const decoder = new TextDecoder();
   let buf = "";
   for (;;) {
-    const { value, done } = await reader.read();
+    const { value, done } = await reader.read().catch(() => ({ done: true })); // callers handle a stream that ends early
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let idx;
@@ -94,6 +96,8 @@ function fillSelects() {
 
 // ------------------------------------------------------------------ auth
 function showAuth() {
+  $("#authError").textContent = "";
+  $("#offline").hidden = true;
   $("#authView").hidden = false;
   $("#appView").hidden = true;
   $("#topActions").hidden = true;
@@ -104,9 +108,11 @@ async function showApp() {
     state.profile = await api("/api/me");
   } catch (err) {
     if (err.status === 401 || !state.token) return showAuth();
+    $("#offline").hidden = false;
     setTimeout(showApp, 3000); // the server is restarting; the login is still good
     return;
   }
+  $("#offline").hidden = true;
   $("#authView").hidden = true;
   $("#appView").hidden = false;
   $("#topActions").hidden = false;
@@ -139,7 +145,10 @@ function logout() {
   state.token = null;
   localStorage.removeItem("twiggy_token");
   localStorage.removeItem("twiggy_chat");
+  sessionStorage.removeItem("twiggy_sending");
   state.sessionId = null;
+  // A request cut off by this logout never settles, so its own cleanup won't run.
+  state.cartBusy = $("#btnCancelOrder").disabled = false;
   // The next person to log in on this device must not see this user's order, cart, token or form values.
   if (state.orderStream) state.orderStream.abort();
   state.orderStream = null;
@@ -155,6 +164,7 @@ function logout() {
   $("#groupLink").value = "";
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   document.querySelectorAll("form").forEach((f) => f.reset());
+  $("#limitNote").hidden = true;
   showAuth();
 }
 
@@ -239,10 +249,15 @@ function speak(text) {
 async function send(text) {
   text = text.trim();
   if (!text || state.busy) return;
+  if (text.length > $("#input").maxLength) { $("#limitNote").hidden = false; return; } // speech can exceed maxlength
   state.busy = true;
   $("#btnSend").disabled = true;
   addUser(text);
-  $("#input").value = "";
+  if ($("#input").value.trim() === text) { // a button's text must not erase a typed draft
+    $("#input").value = "";
+    $("#limitNote").hidden = true;
+  }
+  sessionStorage.setItem("twiggy_sending", text);
   $("#messages").setAttribute("aria-busy", "true"); // screen readers read the finished reply, not every token
   const trace = addEl("trace", "");
   let bubble = null, reply = "", finished = false;
@@ -254,8 +269,11 @@ async function send(text) {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ message: text, session_id: state.sessionId }),
       signal: stream.signal,
-    });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
+    }).catch(() => { throw new Error(UNREACHABLE); });
+    if (!res.ok) {
+      sessionStorage.removeItem("twiggy_sending");
+      throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
+    }
     for await (const ev of sse(res)) {
       if (stream.signal.aborted) return; // events already read belong to the user who logged out
       switch (ev.type) {
@@ -288,8 +306,7 @@ async function send(text) {
           bubble.scrollIntoView({ block: "end" });
           break;
         case "cart":
-          retirePreviews();
-          renderCart(ev.cart);
+          cartChanged(ev.cart);
           break;
         case "preview":
           retirePreviews();
@@ -304,6 +321,7 @@ async function send(text) {
           break;
         case "done":
           finished = true;
+          sessionStorage.removeItem("twiggy_sending");
           if (bubble) bubble.classList.remove("cursor");
           if (ev.reply) speak(ev.reply);
           trace.title = `${ev.tool_calls} tool calls · ${ev.latency_ms} ms · ${ev.mode} mode`;
@@ -325,20 +343,45 @@ async function send(text) {
   }
 }
 
+const lastSent = (h) => h.messages.filter((m) => m.role === "user").pop()?.content;
+
+// The page was reloaded during a reply. The server finishes that turn before saving it, so wait for it to appear.
+async function restoreCutOff(text) {
+  const owner = state.token, bubble = addUser(text);
+  let reply = "";
+  for (let i = 0; state.sessionId && !reply && i < 15; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const h = await api(`/api/chat/${state.sessionId}`).catch(() => null);
+    if (owner !== state.token || bubble !== $("#messages").lastElementChild) return; // logged out, or a new message was sent
+    if (h && lastSent(h) === text) reply = h.messages.at(-1).content;
+  }
+  sessionStorage.removeItem("twiggy_sending");
+  if (reply) { addEl("msg bot", md(reply)); refreshCart(); }
+  else addEl("notice warn", "The page reloaded before Genie answered. Check your cart, then send that again if you need to.");
+}
+
 async function restoreChat() {
   if ($("#messages").children.length) return;
+  let sending = sessionStorage.getItem("twiggy_sending");
   if (state.sessionId) {
     try {
       const h = await api(`/api/chat/${state.sessionId}`);
+      if (sending && lastSent(h) === sending) { sessionStorage.removeItem("twiggy_sending"); sending = null; }
       for (const m of h.messages) {
         if (m.role === "user") addUser(m.content);
         else if (m.content) addEl("msg bot", md(m.content));
       }
-    } catch {
+    } catch (err) {
+      if (!state.token) return;
+      if (err.status !== 404) {
+        addEl("notice warn", "Can't load your earlier messages right now. Reload the page to try again.");
+        return;
+      }
       state.sessionId = null;
       localStorage.removeItem("twiggy_chat");
     }
   }
+  if (sending) await restoreCutOff(sending);
   if (!$("#messages").children.length) {
     addEl("msg bot", md(`Hi${state.profile.name ? " " + state.profile.name.split(" ")[0] : ""}! I'm **Genie**. Tell me what you feel like eating and I'll find something that fits your diet, allergies and budget. I'll always show you the cart before ordering.`));
   }
@@ -349,8 +392,19 @@ function renderSuggestions() {
 }
 
 // ------------------------------------------------------------------ cart panel
+let cartChanges = 0;
 async function refreshCart() {
-  try { renderCart(await api("/api/cart")); } catch { /* ignore */ }
+  const before = cartChanges;
+  try {
+    const cart = await api("/api/cart");
+    if (before === cartChanges) renderCart(cart); // otherwise this answer is older than the cart on screen
+  } catch { /* ignore */ }
+}
+
+function cartChanged(cart) {
+  cartChanges++;
+  retirePreviews();
+  renderCart(cart);
 }
 
 let shownCart = "";
@@ -509,6 +563,7 @@ function wire() {
   $("#input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#input").value); }
   });
+  $("#input").addEventListener("input", (e) => { $("#limitNote").hidden = e.target.value.length < e.target.maxLength; });
   document.addEventListener("click", async (e) => {
     const say = e.target.closest("[data-say]");
     if (say) { send(say.dataset.say); return; }
@@ -520,7 +575,7 @@ function wire() {
     const q = e.target.closest("[data-qty]");
     if (q && !state.cartBusy) {
       state.cartBusy = true; // a second fast click would send the same quantity again
-      try { renderCart(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); retirePreviews(); }
+      try { cartChanged(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); }
       catch (err) { addEl("notice warn", esc(err.message)); }
       finally { state.cartBusy = false; }
     }
@@ -579,9 +634,15 @@ function wire() {
   $("#btnCopyGroup").addEventListener("click", () => navigator.clipboard.writeText($("#groupLink").value));
 
   $("#btnCancelOrder").addEventListener("click", async (e) => {
-    try { renderOrder(await api(`/api/orders/${e.currentTarget.dataset.order}/cancel`, { method: "POST", body: "{}" })); }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try { renderOrder(await api(`/api/orders/${btn.dataset.order}/cancel`, { method: "POST", body: "{}" })); }
     catch (err) { addEl("notice warn", esc(err.message)); }
+    finally { btn.disabled = false; }
   });
+
+  // The header wraps to more lines on narrow screens; the chat gets the height that is left.
+  new ResizeObserver(() => document.documentElement.style.setProperty("--header", `${$(".topbar").offsetHeight}px`)).observe($(".topbar"));
 
   // Keep the cart panel fresh when friends add to a group cart.
   setInterval(() => { if (state.token && !state.busy && !document.hidden) refreshCart(); }, 8000);
