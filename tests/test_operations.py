@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import httpx
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from app import commerce, seed
-from app.db import engine
+from app.db import engine, session_scope
+from app.models import User
 
 from test_commerce import user
 
@@ -34,7 +35,10 @@ def test_health_does_not_touch_the_database(base_url, monkeypatch):
     assert not queries
 
 
-def test_demo_logins_work_and_are_created_once(base_url):
+def test_demo_logins_work_and_get_their_profile_back_on_start(base_url):
+    seed.seed_demo_logins()
+    with session_scope() as db:
+        db.scalar(select(User).where(User.email == seed._DEMO_USERS[0]["email"])).diet = "nonveg"  # a visitor edited it
     seed.seed_demo_logins()
     for u in seed._DEMO_USERS:
         r = httpx.post(f"{base_url}/api/auth/login", json={"email": u["email"], "password": seed.DEMO_PASSWORD})

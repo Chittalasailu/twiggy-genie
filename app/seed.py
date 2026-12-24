@@ -66,11 +66,16 @@ _DEMO_USERS = [
 
 
 def seed_demo_logins() -> None:
+    """Anyone can log in and edit these profiles, so each start puts back the ones the README describes."""
     with session_scope() as db:
         for u in _DEMO_USERS:
-            if db.scalar(select(User.id).where(User.email == u["email"])) is None:
-                lat, lng = CITY_CENTERS[u["city"]]
-                db.add(User(id=new_id("usr"), password_hash=hash_password(DEMO_PASSWORD), lat=lat, lng=lng, **u))
+            user = db.scalar(select(User).where(User.email == u["email"]))
+            if user is None:
+                user = User(id=new_id("usr"), password_hash=hash_password(DEMO_PASSWORD))
+                db.add(user)
+            lat, lng = CITY_CENTERS[u["city"]]
+            for field, value in {**u, "lat": lat, "lng": lng}.items():
+                setattr(user, field, value)
 
 
 if __name__ == "__main__":
