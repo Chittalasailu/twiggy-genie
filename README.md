@@ -54,6 +54,20 @@ people's orders may show up in them. Signing up takes a name, an email and a pas
 | Bonus: group order through a shared link | Done, one restaurant per group | `web/group.html` |
 | Bonus: suggestions by time or weather | Time of day done; weather not built | `app/agent/genie.py` |
 
+### AI usage log
+
+| Date (2026) | Tool | Used for | How the result was checked |
+|---|---|---|---|
+| 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
+| 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | 274 tests on SQLite and Postgres, both eval sets, about 400 scripted conversations, and the live site |
+
+One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
+care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
+
+In the product itself, Gemini models plan open-ended requests at runtime (see [Evals](#evals)). Guardrails, confirmations
+and edits are ordinary code and work without a model.
+
 ---
 
 ## Quick start (local)
