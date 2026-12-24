@@ -54,6 +54,7 @@ def talk(base_url, make_user, messages, **profile):
     (["biryani", "make it two"], {"Medu Vada": 2}),  # accepts the substitute Genie offered
     (["how much is a masala dosa?", "ok get me one"], {"Masala Dosa": 1}),
     (["what do you have for dessert?", "the first one, two of them"], {"Rasmalai": 2}),
+    (["what do you have for dessert?", "add the first one, 2 of them"], {"Rasmalai": 2}),
 ])
 def test_cart_after_a_conversation(base_url, make_user, messages, cart):
     _, got, orders = talk(base_url, make_user, messages)
@@ -62,7 +63,8 @@ def test_cart_after_a_conversation(base_url, make_user, messages, cart):
 
 @pytest.mark.parametrize("question, answer", [
     ("how long will it take?", "minutes"), ("is it spicy?", "2 out of 5"), ("what is the total?", "to pay"),
-    ("is it gluten free?", "allergens on the label"), ("kya isme peanut hai?", "allergens on the label"),
+    ("is it gluten free?", "no gluten on the label"), ("kya isme peanut hai?", "no peanut on the label"),
+    ("what are the allergens?", "no allergens on the label"),
     ("do you have idli?", "Idli Sambar"), ("where will you deliver it?", "Bengaluru"), ("yes?", "didn't understand"),
 ])
 def test_a_question_changes_nothing_and_the_order_still_waits(base_url, make_user, question, answer):

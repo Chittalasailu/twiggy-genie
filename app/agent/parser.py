@@ -21,7 +21,7 @@ from ..db import session_scope
 from ..geo import CITY_CENTERS
 from ..models import Dish, Restaurant
 from ..text import fix_spelling, stem, words
-from .foods import asks_about_labels, read_avoided_foods, read_diet, read_off_menu, strip_labels
+from .foods import asks_about_labels, read_avoided_foods, read_diet, read_label_question, read_off_menu
 
 _NUMBERS = {
     "one": 1, "single": 1, "ek": 1, "two": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "chaar": 4, "five": 5,
@@ -101,6 +101,7 @@ class Parsed:
     wants_usual: bool = False
     wants_last_order: bool = False
     asks: list[str] = field(default_factory=list)  # about the cart: eta, price, spice, contents, rating, address
+    asked_allergens: list[str] = field(default_factory=list)  # "is it gluten free?"
     browse: bool = False  # wants to see what there is, not to order yet
     wants_menu: bool = False
     option: Optional[int] = None  # "the second one", counted from 1; -1 is the last
@@ -205,7 +206,7 @@ def parse(text: str) -> Parsed:
     t = _read_time(p, t)
     t = _read_money(p, t)
     if "contents" in p.asks and asks_about_labels(t):  # "is it gluten free?" is a question, not an allergy
-        t = strip_labels(t)
+        t = read_label_question(p, t)
     else:
         t = read_avoided_foods(p, t, menu.dish_words)
         read_diet(p, t)
@@ -213,6 +214,9 @@ def parse(text: str) -> Parsed:
     _read_spice(p, t)
     t = _read_edits(p, t, menu)
     _read_dishes(p, t, menu)
+    if p.option and not p.quantity and not p.qty_edit:  # "add the first one, 2 of them"
+        m = re.search(rf"\b{_N}\b", t)
+        p.quantity = _num(m.group(1)) if m else None
     if not p.names_food and not re.search(r"\b(something|anything|some|few|kuch|else|for (?:him|her|them))\b", t):
         p.add_more = False  # "add it": nothing to add
     return p

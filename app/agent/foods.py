@@ -58,7 +58,8 @@ def asks_about_labels(t: str) -> bool:
     return not _ALLERGY_HINT.search(t) and not re.search(r"\b(?:i|i'm|we|we're|my|me|our)\b", t)
 
 
-def strip_labels(t: str) -> str:
+def read_label_question(p, t: str) -> str:
+    p.asked_allergens = normalize_allergens(re.sub(r" (?:products?|items?)$", "", w) for w in _ANY_ALLERGEN.findall(t))
     return _ANY_ALLERGEN.sub(" ; ", t)
 
 

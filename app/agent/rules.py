@@ -741,7 +741,11 @@ async def answer(turn: Turn) -> None:
         parts = []
         if "spice" in p.asks:
             parts.append(f"spice level {d['spice_level']} out of 5")
-        if "contents" in p.asks:
+        if p.asked_allergens:
+            has = [a for a in p.asked_allergens if a in d["allergens"]]
+            asked = " or ".join(has or p.asked_allergens).replace("_", " ")
+            parts.append(f"yes, it has {asked}" if has else f"no {asked} on the label")
+        elif "contents" in p.asks:
             kind = {"veg": "vegetarian", "egg": "contains egg", "nonveg": "non-vegetarian"}[d["veg_type"]]
             allergens = ", ".join(d["allergens"]).replace("_", " ")
             parts += [kind, "Jain-friendly" if d["jain_friendly"] else "not Jain-friendly",
