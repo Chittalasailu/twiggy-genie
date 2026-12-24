@@ -58,6 +58,7 @@ people's orders may show up in them. Signing up takes a name, an email and a pas
 
 | Date (2026) | Tool | Used for | How the result was checked |
 |---|---|---|---|
+| 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 23 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
 | 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | 274 tests on SQLite and Postgres, both eval sets, about 400 scripted conversations, and the live site |
