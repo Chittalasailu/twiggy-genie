@@ -29,7 +29,7 @@ from ..security import new_id
 from . import rules
 from .llm import LlmError, llm_enabled, openai_tools, parse_args, stream_chat
 from .mcp_client import McpTools, ToolResult
-from .parser import parse
+from .parser import Parsed, parse
 from .turn import IST, Emit, Turn, item_list, new_state, payable, stricter
 
 
@@ -77,7 +77,9 @@ async def run_turn(*, user_id: str, token: str, message: str, emit: Emit, sessio
         kwargs["url"] = mcp_url
     async with McpTools(**kwargs) as tools:
         turn = Turn(user, state, tools, emit, parse(message))
+        proposed = state["offer"], state["options"]
         await handle(turn, mode)
+        await keep_open_offer(turn, *proposed)
         await keep_open_preview(turn)
         tool_calls = len(tools.calls)
 
@@ -131,6 +133,10 @@ async def handle(turn: Turn, mode: str) -> None:
     if removed:
         turn.prior_pending = None
     if await direct_request(turn, offer):
+        return
+    about = asked_about(p, offer, options)
+    if about:
+        await rules.answer_about(turn, about)
         return
     if await picked(turn, offer, options):
         await finish_cart(turn)
@@ -351,8 +357,9 @@ async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
 
 async def cancel(turn: Turn, offer: Optional[dict]) -> None:
     """"cancel it" is about the preview on screen if there is one, and only otherwise about a placed order."""
-    st = turn.state
-    if turn.prior_pending or offer:
+    st, cart = turn.state, turn.cart_now()
+    everything = bool(re.search(r"\b(everything|all|sab)\b", turn.p.text.lower()))
+    if (turn.prior_pending or offer) and not everything:
         turn.prior_pending = None
         st["start_over"] = True
         turn.outcome = "declined"
@@ -361,8 +368,14 @@ async def cancel(turn: Turn, offer: Optional[dict]) -> None:
             if st["last_order_id"] else ""))
         return
     res = await turn.call("cancel_order", {"order_id": st["last_order_id"]})
+    never_ordered = not res.ok and res.error["code"] == "ORDER_NOT_FOUND"
+    if cart["items"] and (everything or never_ordered):
+        await turn.call("clear_cart")
+        turn.cart_changed, turn.prior_pending, st["last_dish"] = False, None, None
+        await turn.say(f"I emptied your cart ({item_list(cart['items'])})." + (" Nothing was ordered." if never_ordered else ""))
     turn.outcome = "cancelled" if res.ok else "info"
-    await turn.say(f"Cancelled order {res.data['order_id']}." if res.ok else f"I couldn't cancel it: {res.error['message']}")
+    if not (never_ordered and cart["items"]):
+        await turn.say(f"Cancelled order {res.data['order_id']}." if res.ok else f"I couldn't cancel it: {res.error['message']}")
 
 
 async def track(turn: Turn) -> None:
@@ -374,6 +387,16 @@ async def track(turn: Turn) -> None:
     d = res.data
     await turn.say(f"Order {d['order_id']} from {d['restaurant_name']} is **{d['status'].replace('_', ' ').lower()}**"
                    + (f", about {d['minutes_remaining']} min to go." if d["minutes_remaining"] else "."))
+
+
+def asked_about(p: Parsed, offer: Optional[dict], options: list[dict]) -> list[dict]:
+    """The dishes Genie just proposed or listed that a question like "is the second one spicy?" is about."""
+    if not p.asks or p.is_edit or p.browse:
+        return []
+    if p.option:
+        return [options[p.option - 1 if p.option > 0 else -1]] if -1 <= p.option <= len(options) and options else []
+    shown = offer["items"] if offer else options if p.dish_query else []
+    return [i for i in shown if rules.is_dish(i, p.dish_query)] if p.dish_query else shown
 
 
 async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool:
@@ -562,6 +585,19 @@ async def present_preview(turn: Turn) -> None:
     await turn.say(f"Here's your order from **{d['restaurant_name']}**:\n{lines}{fees}\nTotal **₹{payable(d)}**, "
                    f"arriving in about {d['eta_minutes']} min to {d['delivery_address']['line']}.{extra}\n"
                    "Reply **yes** to place it, or tell me what to change.")
+
+
+async def keep_open_offer(turn: Turn, offer: Optional[dict], options: list[dict]) -> None:
+    """A question or a "thanks" does not turn down what Genie proposed before it."""
+    p, st = turn.p, turn.state
+    small_talk = p.asks or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change
+    if (not small_talk or turn.outcome not in ("info", "tracked") or turn.cart_changed or p.wants_clear
+            or st["offer"] or st["options"] or st["pending"]):
+        return
+    st["options"] = options
+    if offer:
+        st["offer"] = offer
+        await turn.say(f"Should I add {rules.item_list(offer['items'])}?")
 
 
 async def keep_open_preview(turn: Turn) -> None:

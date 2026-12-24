@@ -1,10 +1,10 @@
 """One user message: the session state, the policy gate around every tool call, and what the turn produced."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
-from .. import commerce, config
+from .. import commerce
 from ..db import session_scope
 from ..geo import eta_minutes
 from ..guardrails import check_dish

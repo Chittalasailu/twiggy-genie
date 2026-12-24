@@ -25,6 +25,52 @@ def talk(base_url, make_user, messages, **profile):
     return outs, {i.name.split(" (")[0]: i.quantity for i in items}, orders_of(uid)
 
 
+@pytest.mark.parametrize("question, answer", [
+    ("is there onion in it?", "Medu Vada"), ("how much is it?", "₹341"), ("how long will it take?", "23 minutes"),
+    ("is it spicy?", "spice level"), ("is it vegetarian?", "vegetarian"), ("where will it be delivered?", "Test address"),
+    ("what's in my cart?", "empty"), ("thanks", "welcome"),
+])
+def test_a_question_keeps_what_genie_offered(base_url, make_user, question, answer):
+    outs, cart, orders = talk(base_url, make_user, ["pizza", question, "ok go ahead"], diet="veg", allergens=["peanut"])
+    assert answer in outs[1]["reply"] and "Should I add" in outs[1]["reply"]
+    assert outs[2]["outcome"] == "preview" and cart == {"Medu Vada": 1} and not orders
+
+
+@pytest.mark.parametrize("messages", [["masala dosa for later"], ["masala dosa", "schedule this for later"], ["masala dosa for 8 pm"]])
+def test_orders_for_later_are_not_silently_placed_now(base_url, make_user, messages):
+    outs, cart, _ = talk(base_url, make_user, messages)
+    assert "can't schedule" in outs[-1]["reply"] and cart == {"Masala Dosa": 1}
+
+
+@pytest.mark.parametrize("question", ["is it gluten free?", "does it have gluten?"])
+def test_label_answers_cannot_be_read_as_safe(base_url, make_user, question):
+    outs, _, _ = talk(base_url, make_user, ["pav bhaji", question])
+    assert "contains gluten" in outs[1]["reply"] and "yes, " not in outs[1]["reply"].lower()
+
+
+def test_a_question_about_a_listed_dish_does_not_add_it(base_url, make_user):
+    talking = ["what do you have for dessert?", "is the second one spicy?", "does the first one have nuts?"]
+    outs, cart, _ = talk(base_url, make_user, talking)
+    assert "spice level" in outs[1]["reply"] and "Rasmalai" in outs[2]["reply"] and not cart
+    assert talk(base_url, make_user, [*talking, "the first one"])[1] == {"Rasmalai": 1}
+
+
+def test_a_question_is_about_the_offer_and_not_the_cart(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "pizza too", "is it spicy?", "yes"], diet="veg")
+    assert "Medu Vada" in outs[2]["reply"] and cart == {"Masala Dosa": 1, "Medu Vada": 1}
+
+
+@pytest.mark.parametrize("messages, statuses", [
+    (["masala dosa", "cancel everything"], []),
+    (["masala dosa", "no wait", "cancel everything"], []),
+    (["masala dosa", "no", "cancel my order"], []),
+    (["masala dosa", "yes", "idli sambar", "cancel everything"], ["CANCELLED"]),
+])
+def test_cancel_everything_empties_the_cart(base_url, make_user, messages, statuses):
+    outs, cart, orders = talk(base_url, make_user, messages)
+    assert not cart and "emptied your cart" in outs[-1]["reply"] and [o.status for o in orders] == statuses
+
+
 @pytest.mark.parametrize("messages, cart", [
     (["masala dosa", "make the dosa three"], {"Masala Dosa": 3}),
     (["masala dosa", "one more"], {"Masala Dosa": 2}),

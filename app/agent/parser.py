@@ -331,7 +331,8 @@ def _read_time(p: Parsed, t: str) -> str:
     before = r"(?:\b(?:in|within|under|below|less than|by|max(?:imum)?|at most|about|around)\s+)*"
     after = r"(?:\s*(?:mein|me|ke andar|max(?:imum)?|or less|tak))?"
     m = cut(r"\b(?:at|for|by|around|before)?\s*\d{1,2}(?::\d{2})?\s*(?:am|pm|o'?clock|baje)\b(?: tonight| today| tomorrow)?"
-            r"|\bat\s+\d{1,2}(?::\d{2})?\b(?: tonight| today| tomorrow)?(?!\s*(?:rs|star))|\btomorrow\b|\blater tonight\b")
+            r"|\bat\s+\d{1,2}(?::\d{2})?\b(?: tonight| today| tomorrow)?(?!\s*(?:rs|star))|\btomorrow\b"
+            r"|\b(?:for |some time )?later(?: tonight| today)?\s*(?=[.!;,]|$)|\bschedule (?:it|this|that|the order|an order|my order)\b")
     if m:
         p.scheduled = m.group(0).strip()
     if cut(before + r"\b(?:a |an )?half (?:an |a )?hour\b" + after + r"|\baadh[ae] ghant[ae]\b" + after):

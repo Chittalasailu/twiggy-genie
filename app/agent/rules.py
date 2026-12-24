@@ -16,7 +16,7 @@ from ..db import session_scope
 from ..guardrails import check_dish, diet_label
 from ..models import Dish, Restaurant
 from ..text import words
-from .parser import Item, catalog
+from .parser import Item, Parsed, catalog
 from .turn import Turn, item_list, payable
 
 CUISINE_WORD = {"Desserts": "dessert", "Street Food": "street food", "Healthy": "healthy food"}
@@ -727,6 +727,7 @@ async def answer(turn: Turn) -> None:
     res = await turn.call("get_menu", {"restaurant_id": cart["restaurant_id"]})
     facts = {d["id"]: d for d in res.data["dishes"]} if res.ok else {}
     lines = [i for i in cart["items"] if p.dish_query and is_dish(i, p.dish_query)] or cart["items"]
+    rating = res.data["restaurant"]["rating"] if res.ok else None
     out = []
     if "eta" in p.asks:
         late = p.max_eta and cart["eta_minutes"] > p.max_eta
@@ -737,24 +738,52 @@ async def answer(turn: Turn) -> None:
     if "address" in p.asks:
         out.append(f"To {turn.user['address'] or turn.user['city'] + ' city centre'}. You can change it in your profile.")
     for i in lines:
-        d = facts.get(i["dish_id"])
-        if d is None or not {"spice", "contents", "rating"} & set(p.asks):
-            continue
-        parts = []
-        if "spice" in p.asks:
-            parts.append(f"spice level {d['spice_level']} out of 5")
-        if p.asked_allergens:
-            has = [a for a in p.asked_allergens if a in d["allergens"]]
-            asked = " or ".join(has or p.asked_allergens).replace("_", " ")
-            parts.append(f"yes, it has {asked}" if has else f"no {asked} on the label")
-        elif "contents" in p.asks:
-            kind = {"veg": "vegetarian", "egg": "contains egg", "nonveg": "non-vegetarian"}[d["veg_type"]]
-            allergens = ", ".join(d["allergens"]).replace("_", " ")
-            parts += [kind, "Jain-friendly" if d["jain_friendly"] else "not Jain-friendly",
-                      f"allergens on the label: {allergens}" if allergens else "no allergens on the label"]
-        if "rating" in p.asks:
-            parts.append(f"rated {d['rating']} (the restaurant {res.data['restaurant']['rating']})")
-        out.append(f"{i['name']}: {', '.join(parts)}.")
+        parts = dish_facts(p, facts[i["dish_id"]], rating) if i["dish_id"] in facts else []
+        if parts:
+            out.append(f"{i['name']}: {', '.join(parts)}.")
+    await turn.say(" ".join(out))
+
+
+def dish_facts(p: Parsed, d: dict, restaurant_rating: Optional[float]) -> list[str]:
+    parts = []
+    if "spice" in p.asks:
+        parts.append(f"spice level {d['spice_level']} out of 5")
+    if p.asked_allergens:
+        has = [a for a in p.asked_allergens if a in d["allergens"]]
+        asked = " or ".join(has or p.asked_allergens).replace("_", " ")
+        # No "yes" or "no" first: after "is it gluten free?" and "does it have gluten?" they mean opposite things.
+        parts.append(f"contains {asked}" if has else f"no {asked} on the label")
+    elif "contents" in p.asks and re.search(r"\b(onions?|garlic|pyaa?z|lehsun)\b", p.text.lower()):
+        parts.append("Jain-friendly, so no onion or garlic" if d["jain_friendly"] else "not Jain-friendly, so it may have onion or garlic")
+    elif "contents" in p.asks:
+        kind = {"veg": "vegetarian", "egg": "contains egg", "nonveg": "non-vegetarian"}[d["veg_type"]]
+        allergens = ", ".join(d["allergens"]).replace("_", " ")
+        parts += [kind, "Jain-friendly" if d["jain_friendly"] else "not Jain-friendly",
+                  f"allergens on the label: {allergens}" if allergens else "no allergens on the label"]
+    if "rating" in p.asks:
+        parts.append(f"rated {d['rating']}" + (f" (the restaurant {restaurant_rating})" if restaurant_rating else ""))
+    return parts
+
+
+async def answer_about(turn: Turn, items: list[dict]) -> None:
+    """Answer a question about dishes Genie showed but has not added."""
+    p, out, menus = turn.p, [], {}
+    turn.outcome = "info"
+    for i in items:
+        with session_scope() as db:
+            rid = db.get(Dish, i["dish_id"]).restaurant_id
+        if rid not in menus:
+            menus[rid] = (await turn.call("get_menu", {"restaurant_id": rid})).data
+        d = next(d for d in menus[rid]["dishes"] if d["id"] == i["dish_id"])
+        parts = dish_facts(p, d, menus[rid]["restaurant"]["rating"])
+        if "price" in p.asks:
+            parts.append(price_of(d, i.get("quantity") or 1) + " before delivery and GST")
+        if "eta" in p.asks:
+            parts.append(f"about {d['eta_minutes']} minutes after you order")
+        if parts:
+            out.append(f"{d['name']}: {', '.join(parts)}.")
+    if "address" in p.asks:
+        out.append(f"I'd send it to {turn.user['address'] or turn.user['city'] + ' city centre'}.")
     await turn.say(" ".join(out))
 
 
