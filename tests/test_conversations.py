@@ -355,7 +355,8 @@ def test_an_allergy_the_menus_do_not_label_is_not_lost_in_a_list(base_url, make_
     assert "don't label sesame" in outs[0]["reply"] and "peanut" in outs[1]["reply"]
 
 
-@pytest.mark.parametrize("answer", ["not to peanuts", "I don't know", "is it in my order?", "order it anyway"])
+@pytest.mark.parametrize("answer", ["not to peanuts", "I don't know", "is it in my order?", "order it anyway", "wait", "hmm",
+                                    "let me think", "one sec", "don't know, let me ask my doctor", "it's for my son"])
 def test_the_allergy_question_stays_open_until_it_is_answered(base_url, make_user, answer):
     outs, _, orders = talk(base_url, make_user, ["masala dosa", "I have an allergy", answer, "yes"])
     assert not orders and "Which food" in outs[2]["reply"] and "Which food" in outs[3]["reply"]
@@ -370,6 +371,66 @@ def test_cancel_and_order_in_one_message_cancels(base_url, make_user, monkeypatc
     monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
     outs, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "cancel my previous order and get me an idli"])
     assert orders[0].status == "CANCELLED" and "tell me what" in outs[2]["reply"]
+
+
+@pytest.mark.parametrize("answer", ["no, it's milk", "nothing serious, just milk", "it's milk", "mushrooms and milk", "dairy"])
+def test_an_allergy_answer_in_other_words_is_still_an_allergy(base_url, make_user, answer):
+    outs, cart, orders = talk(base_url, make_user, ["I have an allergy, get me a pav bhaji", answer, "yes"])
+    assert "Pav Bhaji" not in cart and not orders and "dairy" in outs[1]["reply"]
+
+
+@pytest.mark.parametrize("messages, food", [
+    (["I'm allergic to sesame and dairy", "paneer butter masala"], "Paneer Butter Masala"),
+    (["masala dosa", "don't change it because I'm allergic to dairy", "pav bhaji"], "Pav Bhaji"),
+    (["mujhe dairy se allergy hai masala dosa mat hatao", "pav bhaji"], "Pav Bhaji"),
+    (["get me a dessert but don't add anything with dairy"], "Rasmalai"),
+    (["I have an allergy, get me paneer butter masala"], "Masala Dosa"),
+])
+def test_an_allergy_next_to_other_words_is_not_lost(base_url, make_user, messages, food):
+    assert food not in talk(base_url, make_user, messages)[1]
+
+
+@pytest.mark.parametrize("message", ["replace the chicken biryani with something veg", "change the chicken biryani to a veg dish"])
+def test_a_swap_for_something_veg_is_veg(base_url, make_user, message):
+    _, cart, _ = talk(base_url, make_user, ["chicken biryani", message], city="Hyderabad")
+    assert not any("Mutton" in d or "Chicken" in d for d in cart)
+
+
+@pytest.mark.parametrize("message, statuses", [
+    ("cancel my second order", ["PLACED", "CANCELLED", "PLACED"]), ("cancel my first order", ["CANCELLED", "PLACED", "PLACED"]),
+    ("cancel my previous order", ["PLACED", "PLACED", "CANCELLED"]), ("it's my first time here, please cancel my order", ["PLACED", "PLACED", "CANCELLED"]),
+    ("every time I order from you it is late, cancel my order", ["PLACED", "PLACED", "CANCELLED"]),
+    ("how do I cancel my order?", ["PLACED"] * 3), ("what happens if I cancel my order?", ["PLACED"] * 3),
+    ("can I cancel my order later?", ["PLACED"] * 3), ("cancel the dosa in my order", ["PLACED"] * 3),
+])
+def test_cancel_with_three_orders(base_url, make_user, monkeypatch, message, statuses):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    _, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "pav bhaji", "yes", "medu vada", "yes", message])
+    assert [o.status for o in sorted(orders, key=lambda o: o.placed_at)] == statuses
+
+
+@pytest.mark.parametrize("message", ["cancel the last item from my order", "cancel both, order pav bhaji instead", "cancel all, I don't want this order",
+                                     "cancel all the items in this order", "cancel the idli in my order"])
+def test_cancelling_the_preview_leaves_the_placed_order(base_url, make_user, monkeypatch, message):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    _, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "idli and medu vada", message])
+    assert [o.status for o in orders] == ["PLACED"]
+
+
+@pytest.mark.parametrize("message, cart", [
+    ("which one is the cheapest?", {}), ("I want to think about it", {}), ("do you have it less spicy?", {}), ("add that one", {"Masala Dosa": 1})])
+def test_talking_about_a_list_adds_nothing(base_url, make_user, message, cart):
+    assert talk(base_url, make_user, ["what dosas do you have", message])[1] == cart
+
+
+def test_remove_from_my_order_only_removes(base_url, make_user):
+    assert talk(base_url, make_user, ["masala dosa and idli", "remove the dosa from my order"])[1] == {"Idli Sambar": 1}
+
+
+def test_an_excluded_restaurant_holds_for_edits_and_not_for_later_offers(base_url, make_user):
+    assert talk(base_url, make_user, ["masala dosa", "add an idli but not from Sweet Corner 85"])[1] == {"Masala Dosa": 1}
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "yes", "pav bhaji not from Sweet Corner 85", "no", "hi", "yes"])
+    assert cart == {"Masala Dosa": 1}
 
 
 def test_laughing_is_not_a_yes(base_url, make_user):

@@ -21,7 +21,8 @@ _AVOID_BEFORE = (r"(?:no|not|without|avoid|avoiding|exclude|excluding|except|zer
                  r"(?:any|every)thing but|other than|leave out|stay away from|"
                  r"nothing (?:with|containing|that has)|"
                  r"(?:can'?t|cannot|can not|don'?t|do not|doesn'?t|does not|never|won'?t)(?: really)? "
-                 r"(?:want to eat|have|eat|take|do|handle|tolerate|digest|want|like|add|include|put|use)|"
+                 r"(?:want to eat|have|eat|take|do|handle|tolerate|digest|want|like|add|include|put|use)"
+                 r"(?: (?:anything|something|food|dishes|stuff) (?:with|containing|that has|having))?|"
                  r"hate|dislike|not a fan of)")
 _ALLERGY_AFTER = (r"(?:[- ]?free\b|[- ]allerg(?:y|ies|ic)\b|[- ]intoleran(?:t|ce)\b|[- ]sensitiv(?:e|ity)\b|"
                   r" makes? me (?:sick|ill|unwell)\b| (?:se )?(?:allergy|nahi|nahin|mat)\b)")
@@ -30,8 +31,12 @@ _NOT_ALLERGIC = re.compile(rf"\b(?:not|no longer) allergic to(?: any)? \w+|\bno 
 _ALLERGY_HINT = re.compile(r"\bal+er+g(?!en)|\brash\b|\bhives\b|\banaphyla|\breaction\b|\bkill me\b|\bswell")
 _ANY_ALLERGEN = re.compile(rf"\b(?:{_ALLERGEN}|paneer|butter)\b")
 
-_UNLABELLED = re.compile(r"\b(sesame|til|mustard|sarson|mushrooms?|corn|coconut|onions?|garlic|tomato(?:es)?|celery|lupin|"
-                         r"msg|sulphites?|sulfites?|food colou?r(?:ing)?)\b")
+_UNLABELLED = re.compile(
+    r"\b(sesame|til|mustard|sarson|mushrooms?|corn|coconut|onions?|garlic|tomato(?:es)?|potato(?:es)?|celery|lupin|msg|"
+    r"sulphites?|sulfites?|food colou?r(?:ing)?|chick ?peas?|chana|besan|lentils?|pulses|beans|rajma|beef|pork|mutton|oats|"
+    r"honey|citrus|lemons?|oranges?|strawberr(?:y|ies)|berries|kiwis?|bananas?|mango(?:es)?|pineapples?|papayas?|apples?|"
+    r"avocados?|jackfruit|brinjals?|eggplants?|baingan|spinach|palak|okra|bhindi|cabbage|carrots?|cucumbers?|capsicum|"
+    r"chill?i(?:es)?|mirch|pepper|turmeric|haldi|cumin|jeera|coriander|dhania|ginger|yeast|vinegar|chocolate|cocoa|coffee)\b")
 
 _OTHER_PERSON = re.compile(r"\b(?:my|our) (?:friend|wife|husband|partner|mother|mom|mum|father|dad|brother|sister|son|"
                            r"daughter|kid|guest|colleague|boss|roommate|girlfriend|boyfriend)s?\b|\b(?:he|she) is\b|\bthey are\b")
@@ -56,6 +61,11 @@ _CUSTOM = re.compile(r"\b(?:no|without|extra|less|skip the|bina)\s+((?:onions?|g
                      r"chutney|coriander|tomato(?:es)?|mayo|sauce|cutlery)(?:\s*(?:,|or|and|no|&)\s*(?:onions?|garlic))*)\b")
 
 
+def allergy_words(t: str) -> list[str]:
+    """Every food in the text that people are commonly allergic to, whether or not the menus label it."""
+    return [m.group(0) for rx in (_ANY_ALLERGEN, _UNLABELLED) for m in rx.finditer(t)]
+
+
 def asks_about_labels(t: str) -> bool:
     """A question about the dish ("is it gluten free?"), with nothing said about the person."""
     return not _ALLERGY_HINT.search(t) and not re.search(r"\b(?:i|i'm|we|we're|my|me|our)\b", t)
@@ -64,6 +74,11 @@ def asks_about_labels(t: str) -> bool:
 def read_label_question(p, t: str) -> str:
     p.asked_allergens = normalize_allergens(re.sub(r" (?:products?|items?)$", "", w) for w in _ANY_ALLERGEN.findall(t))
     return _ANY_ALLERGEN.sub(" ; ", t)
+
+
+@lru_cache(maxsize=4)
+def _allergen_words(dish_words: frozenset) -> frozenset:
+    return frozenset(w for w in dish_words if _ANY_ALLERGEN.fullmatch(w))
 
 
 @lru_cache(maxsize=4)
@@ -104,6 +119,12 @@ def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
             else:
                 avoid.append(part)
 
+    def loose_allergens() -> list[str]:
+        """Allergens still in the text that are not part of a dish name ("butter chicken", "egg biryani")."""
+        dish = r"(?:" + "|".join(sorted(map(re.escape, dish_words - _allergen_words(dish_words)), key=len, reverse=True)) + r")(?:e?s)?\b"
+        return [re.sub(r" (?:products?|items?)$", "", m.group(0)) for m in _ANY_ALLERGEN.finditer(t)
+                if not re.match(rf"\s+(?:butter\s+)?{dish}", t[m.end():]) and not re.search(rf"\b{dish}\s+$", t[:m.start()])]
+
     whole = t
     allergy_first, avoid_first, allergy_last = _avoid_patterns(dish_words)
     for rx, allergy in ((allergy_first, True), (allergy_last, True), (avoid_first, False)):
@@ -114,16 +135,18 @@ def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
         found.append("gluten")
     if re.search(r"\beggless\b", t):
         found.append("egg")
-    unlabelled = _UNLABELLED.findall(t) if _ALLERGY_HINT.search(whole) else []
+    unlabelled = [w for w in _UNLABELLED.findall(t) if w not in dish_words] if _ALLERGY_HINT.search(whole) else []  # not "lemon rice"
     if unlabelled:  # "allergic to peanuts and sesame": the sesame must not get lost
         p.unchecked_allergy = " or ".join(dict.fromkeys(unlabelled))
-        t = _UNLABELLED.sub(" ; ", t)
+        t = _UNLABELLED.sub(lambda m: " ; " if m.group(0) in unlabelled else m.group(0), t)
+        found += loose_allergens()
+        t = _ANY_ALLERGEN.sub(lambda m: " ; " if m.group(0) in found else m.group(0), t)
     elif _ALLERGY_HINT.search(whole) and not (found or p.avoid_always):
         m = re.search(rf"\b{_ALLERGY_BEFORE}\s*(?:(?:an?|the)\s+)?"
                       r"(?!(?:it|this|that|these|those|something|some|any|in|is|are|and|or|i|me|my|what|which|not)\b)([a-z]+)", t)
-        named = _ANY_ALLERGEN.findall(whole)
+        named = loose_allergens()
         if named:  # "is there dairy in it? I'm allergic", "paneer se allergy hai"
-            found += [re.sub(r" (?:products?|items?)$", "", w) for w in named]
+            found += named
             t = _ANY_ALLERGEN.sub(" ; ", t)
         elif m:
             p.unchecked_allergy = m.group(1)
@@ -142,7 +165,7 @@ def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
     return t
 
 
-def read_diet(p, t: str) -> None:
+def read_diet(p, t: str, dish_words: frozenset) -> None:
     """p.diet holds for the whole chat ("I'm vegetarian"); p.request_diet only for this request ("veg biryani")."""
     veg_text = _NOT_VEG.sub(" ", t)
     diet = p.diet
@@ -157,7 +180,10 @@ def read_diet(p, t: str) -> None:
         p.allergens += [a for a in ("dairy", "egg") if a not in p.allergens]
     p.diet = diet
     # In "1 veg biryani and 2 chicken biryani" it is part of a dish name and not a rule for the order.
-    if _VEG.search(veg_text) and not re.search(r"\b(?:chicken|mutton|lamb|fish|prawns?|egg|keema)\b", veg_text):
+    in_a_name = (re.search(r"\b(?:chicken|mutton|lamb|fish|prawns?|egg|keema)\b", veg_text)
+                 and not re.search(r"\b(?:replace|swap|change|switch|exchange|instead)\b", veg_text)
+                 and all(m.group(1) in dish_words for m in re.finditer(r"\bveg(?:gie)?\b\s*([a-z]*)", veg_text)))
+    if _VEG.search(veg_text) and not in_a_name:
         p.request_diet = p.request_diet or "veg"
     if diet and _OTHER_PERSON.search(t):  # "my friend is Jain, add something for them"
         p.diet, p.request_diet = None, diet

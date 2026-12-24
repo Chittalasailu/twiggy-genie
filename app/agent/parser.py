@@ -65,11 +65,11 @@ _LAUGH = re.compile(r"^(?:ha+[\s,.!]*){2,}$")  # a single "ha" is a Hindi yes
 # "don't remove the dosa", "dosa mat hatao": the user wants no change. "don't add peanuts" is a food to avoid instead.
 _DONT_CHANGE = re.compile(
     r"\b(?:don'?t|do not|never|no need to)\s+(?:you |even |want (?:you )?to |need to )?(?:(?:remove|drop|delete|cancel|take (?:out|off)|get rid of|change|swap|"
-    r"replace|switch|clear|empty|double)\b|add (?:anything|it|that|this|them|one|more|another)\b|(?:make|keep|set) (?:it|that|them|"
+    r"replace|switch|clear|empty|double)\b|add (?:anything(?! (?:with|containing|that|having))|it|that|this|them|one|more|another)\b|(?:make|keep|set) (?:it|that|them|"
     r"the [a-z]+) (?:to )?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)\b).*?"
-    r"(?=[.;,!]|\b(?:but|just)\b|\band (?:add|make|get|give|order|remove|change)\b|$)"
-    r"|[a-z ]*\b(?:(?:hata|nikal)\w*|cancel|remove|change) (?:mat|nahin?)\b[a-z ]*"
-    r"|[a-z ]*\bmat (?:(?:hata|nikal)\w*|cancel|remove|change)\b[a-z ]*")
+    r"(?=[.;,!]|\b(?:but|just|because|since|as i|i am|i'm|i have|we are|my)\b|\band (?:add|make|get|give|order|remove|change)\b|$)"
+    r"|(?:\b[a-z]+ ){0,2}\b(?:(?:hata|nikal)\w*|cancel|remove|change) (?:mat|nahin?)\b(?: karo| karna)?"
+    r"|(?:\b[a-z]+ ){0,2}\bmat (?:(?:hata|nikal)\w*|cancel|remove|change)\b(?: karo| karna)?")
 _DONT_CANCEL = re.compile(r"\b(don'?t|do not|never|not)\s+(?:\w+\s+){0,2}cancel|\bcancel\s+(mat|nahi|nahin)\b")
 
 _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+)*(?:what|what'?s|whats|how|is|are|was|does|do "
@@ -105,7 +105,8 @@ class Parsed:
     wants_track: bool = False
     wants_cancel: bool = False
     wants_cart: bool = False
-    cancel_which: Optional[str] = None  # "all", "first", "last", "part" of an order, or the dish in it
+    cancel_which: Optional[str] = None  # "all", "2" of them, "first", "last", "part" of an order, or the dish in it
+    asks_cancel: bool = False  # "can I cancel my order?"
     wants_clear: bool = False
     wants_order_change: bool = False  # "change my order"
     keep: bool = False  # "don't remove it"
@@ -239,7 +240,7 @@ def parse(text: str) -> Parsed:
         t = read_label_question(p, t)
     else:
         t = read_avoided_foods(p, t, menu.dish_words)
-        read_diet(p, t)
+        read_diet(p, t, menu.dish_words)
     t = read_off_menu(p, t, menu.dish_words)
     _read_spice(p, t)
     t = _read_edits(p, t, menu)
@@ -258,6 +259,8 @@ def parse(text: str) -> Parsed:
     if _CONDITION.search(raw.lower()) and not p.names_food and not p.is_edit:  # "is it under 200?", "yes if it's below 300"
         p.asks += [a for a, limit in (("price", p.max_total or p.max_each), ("eta", p.max_eta)) if limit and a not in p.asks]
         p.browse = p.browse and not p.asks
+    if p.browse and p.question:  # "do you have it less spicy?"
+        p.less_spicy = p.more_spicy = p.cheaper = False
     return p
 
 
@@ -332,10 +335,18 @@ def _read_intent(p: Parsed, t: str) -> None:
                       or bool(re.search(r"\bdon'?t send\b", s))) and not _DONT_CANCEL.search(s)
     if p.wants_cancel:
         several = re.search(rf"\bcancel (?:my |the |my last |the last )?{_N} orders\b", s)
-        p.cancel_which = (str(_num(several.group(1))) if several else "part" if re.search(r"\bcancel (?:just |only )?(?:one|1|two|2|half|some) of\b", s)
-                          else "all" if re.search(r"\b(?:both|all|every)\b.*\borders?\b|\b(?:both|all) of them\b", s)
-                          else "first" if re.search(r"\b(?:first|1st|earlier|previous|older|old)\b.*\border\b", s)
-                          else "last" if re.search(r"\b(?:second|2nd|last|latest|recent|newest)\b.*\border\b", s) else None)
+        which = re.search(r"\bcancel (?:just |only |please )?(?:my |the |that )?(?:most )?(first|1st|earlier|oldest|old|second|2nd|third|3rd|"
+                          r"last|latest|recent|newest|previous) (?:placed )?order\b(?! items?)", s)
+        p.cancel_which = (str(_num(several.group(1))) if several
+                          else "part" if re.search(r"\bcancel (?:just |only )?(?:one|1|two|2|half|some|part) of (?:them|these|those|it|(?:my|the) orders?)\b", s)
+                          else "all" if re.search(r"\bcancel (?:both|all)(?: of)?(?: (?:my|the|these|those|placed))* orders\b|\bcancel (?:both|all) of them\b"
+                                                  r"|^cancel both[\s.!]*(?:please)?$", s)
+                          else {"1st": "first", "earlier": "first", "oldest": "first", "old": "first", "2nd": "second", "3rd": "third",
+                                "latest": "last", "recent": "last", "newest": "last", "previous": "last"}.get(which.group(1), which.group(1))
+                          if which else None)
+    if p.wants_cancel and re.search(r"^(?:(?:ok|okay|so|and|but|wait|hmm)[ ,]+)*(?:how|what|will|when|why|is|do|does|can i|could i|may i|should i)\b"
+                                    r"|\bif i cancel\b", s):
+        p.wants_cancel, p.asks_cancel = False, True
     p.wants_order_change = bool(re.search(r"\b(?:change|edit|modify|update|swap|replace)\s+(?:my |the |that |this )(?:last |placed )?order\b", s))
     p.hypothetical = bool(re.search(r"\b(?:what|how much)\b[^.]*\bif (?:i|we|you)\b|^if (?:i|we)\b.*\bhow much\b"
                                     r"|^should (?:i|we)\b", s))
@@ -408,7 +419,7 @@ def _read_restaurant(p: Parsed, t: str, menu: Catalog) -> str:
         name = m.group(1).strip()
         known = words(name)
         vague = re.search(r"\b(there|here|cart|menu|anywhere|somewhere|another|other|same|you|it|this|that|one|option|place|"
-                          r"restaurant)\b", name)
+                          r"restaurant|order)\b", name)
         not_from = _NOT_FROM.search(t[:m.start()])
         if not_from:  # "not from Sweet Corner", "not from there"
             p.avoid_restaurant, p.elsewhere = None if vague else name, bool(vague)
@@ -585,14 +596,15 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
     # ---- remove
     forget = re.search(r"\b(?:forget(?: about)?|cancel)\s+(?:the |my )?([a-z][a-z ]*?)\s*"
                        r"(?=[.;,]|$|\band (?:add|get|give|order|make|bring|i)\b)", t.rstrip())
-    if forget and p.wants_cancel and _target(forget.group(1), menu) and re.search(r"\border$", forget.group(1)):
+    if forget and p.wants_cancel and _target(forget.group(1), menu) \
+            and re.fullmatch(r"(?!.*\b(?:in|from|of|and)\b).+ order", forget.group(1)):
         p.cancel_which = _target(forget.group(1), menu)  # "cancel the dosa order"
         cut(forget)
     elif forget and _target(forget.group(1), menu):
         p.remove_targets.append(_target(forget.group(1), menu))
         p.wants_cancel = p.deny = False
         cut(forget)
-    m = (re.search(rf"\b{_REMOVE}\s+(.+?)(?:\s*from (?:the |my )?cart)?\s*"
+    m = (re.search(rf"\b{_REMOVE}\s+(.+?)(?:\s*from (?:the |my )?(?:cart|order))?\s*"
                    r"(?=[.;,]|\band (?:add|get|give|order|make|put)\b|$)", t.rstrip())
          or re.search(r"(?:^|;)\s*([a-z ]+?)\s+(?:hata do|hatao|hata dena|nikal do)\b", t))
     karo = re.search(r"(?:^|;)\s*([a-z ]+?)\s+cancel (?:karo|kar ?do|kar dena)\b", t)

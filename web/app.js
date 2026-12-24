@@ -28,9 +28,11 @@ const state = {
 // ------------------------------------------------------------------ helpers
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const owner = state.token;
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
   const res = await fetch(path, { ...opts, headers });
   const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+  if (owner !== state.token) return new Promise(() => {}); // it was for a user who has logged out: show it to nobody
   if (!res.ok) {
     if (res.status === 401 && state.token) logout();
     throw Object.assign(new Error(body?.message || `Request failed (${res.status})`), { status: res.status });

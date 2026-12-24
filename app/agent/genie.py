@@ -27,6 +27,7 @@ from ..guardrails import check_dish
 from ..models import ChatSession, Dish, User, utcnow
 from ..security import new_id
 from . import rules
+from .foods import allergy_words
 from .llm import LlmError, llm_enabled, openai_tools, parse_args, stream_chat
 from .mcp_client import McpTools, ToolResult
 from .parser import Item, Parsed, parse
@@ -161,6 +162,10 @@ async def handle(turn: Turn, mode: str) -> None:
         set_limits(turn, cart, edit=False)
         await rules.browse(turn)
         return
+    if p.asks and not (p.is_edit or p.names_food or p.order_words or p.states_limits or cart["items"]):  # "yes if it's under 100", about nothing
+        turn.outcome = "info"
+        await turn.say("Your cart is empty. What would you like to eat?")
+        return
     if p.asks and not p.is_edit:
         in_cart = not p.dish_query or any(rules.is_dish(i, p.dish_query) for i in cart["items"])
         if cart["items"] and in_cart:
@@ -255,17 +260,21 @@ async def ask_allergy(turn: Turn, original: str) -> None:
     st = turn.state
     st["allergy_open"], st["pending"], st["offer"], st["options"], st["clarify"] = original, None, None, [], None
     turn.outcome = "clarify"
-    await turn.say("Which food is the allergy to? I'll keep it out of your order. If there is none, say \"no allergy\".")
+    await turn.say("Which food is the allergy to? For example \"I'm allergic to milk\". I'll keep it out of your order. If there is "
+                   "none, say \"no allergy\".")
 
 
 async def allergy_answered(turn: Turn) -> bool:
     """Genie asked which food the allergy is to, so this message names that food and is never an order for it. Sets
     turn.p to the earlier request with the answer added. False when the message has been dealt with here."""
-    p, st, original = turn.p, turn.state, turn.state["allergy_open"]
+    p, st, original, said = turn.p, turn.state, turn.state["allergy_open"], turn.p.text.lower().replace("\u2019", "'")
     if p.wants_cancel or p.wants_clear or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change:
         return True  # none of these can order anything, and the question stays open
-    named = p.allergens or p.avoid_always or p.avoid or p.unchecked_allergy
-    if not named and (p.deny or re.search(r"\bno(?:t| longer)? allerg|^(?:none|nothing|nah?i)\b", p.text.lower())):
+    stated = p.allergens or p.avoid_always or p.avoid or p.unchecked_allergy  # "I'm allergic to milk", "no nuts"
+    foods = [*allergy_words(said), *([p.dish_query] if p.dish_query else [i.dish for i in p.items])]  # "it's milk", "fish"
+    none = (r"(?:(?:oh|sorry|actually|no|nope|nah|nahi|nahin|none|nothing|there is none)\b[\s,.!]*)+"
+            r"|.*\b(?:no|not|don'?t have(?: any| an| a)?) (?:food )?allerg\w*\b(?! to)[^,.]*[\s,.!]*(?:sorry)?[\s.!]*")
+    if not (stated or foods) and re.fullmatch(none, said):
         st["allergy_open"] = None
         turn.p = parse(f"{original}. no allergy")
         if turn.p.has_request or turn.p.is_edit:
@@ -276,18 +285,14 @@ async def allergy_answered(turn: Turn) -> bool:
             await turn.call("preview_order")
             await finish_cart(turn)
         return False
-    if not named and (p.affirm or p.asks or p.browse or "?" in p.text or p.order_words or p.greeting):
+    question = p.asks or p.browse or "?" in said
+    wants_dish = p.order_words and not allergy_words(said)  # "just get me a dosa" does not answer it
+    if not stated and (question or wants_dish or not foods) or re.match(r"not (?:to|allergic)\b", said):
         await ask_allergy(turn, original)
         return False
-    food = re.sub(r"^(?:(?:it'?s|its|it is|to|the|mostly|just|only|umm?|oh|sorry|ok|okay|yes|yeah|haan)\b[ ,]*)+", "", p.text.lower())
-    turn.p = parse(f"{original}. {food if named else 'allergic to ' + food}")
+    turn.p = parse(f"{original}. " + (said if stated else "allergic to " + " and ".join(foods)))
     turn.p.avoid_always += [f for f in turn.p.avoid if f not in turn.p.avoid_always]  # "I can't eat fish"
     turn.p.avoid = []
-    unknown = re.search(r"\b(?:not sure|no idea|idk|(?:don'?t|do not) (?:know|remember))\b", food)
-    unknown = unknown or re.match(r"not (?:to\b|allergic\b)", food)  # "not to peanuts" names what it isn't
-    if unknown or not (turn.p.allergens or turn.p.avoid_always or turn.p.unchecked_allergy):
-        await ask_allergy(turn, original)
-        return False
     turn.p.affirm = turn.p.deny = turn.p.allergy_unclear = False
     st["allergy_open"] = None
     return True
@@ -331,7 +336,7 @@ def set_limits(turn: Turn, cart: dict, edit: bool) -> None:
                  request_diet=p.request_diet, avoid=list(p.avoid), avoid_restaurant=p.avoid_restaurant)
     else:
         c["avoid"] = sorted(set(c["avoid"]) | set(p.avoid))
-        c["max_eta"] = p.max_eta or c["max_eta"]
+        c["max_eta"], c["avoid_restaurant"] = p.max_eta or c["max_eta"], p.avoid_restaurant
         if p.max_total or p.max_each or p.add_more or p.qty_edit:  # a new quantity or dish overrides an earlier price cap
             c["max_total"], c["max_each"] = p.max_total, p.max_each
         if p.add_more or p.dish_query:
@@ -371,7 +376,14 @@ async def on_yes(turn: Turn, mode: str) -> None:
 async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
     """Requests that need no planning. True when the message is fully handled."""
     p, st = turn.p, turn.state
-    if p.wants_cancel:
+    if p.asks_cancel:
+        orders = await active_orders(turn)
+        turn.outcome = "info"
+        await turn.say("Nothing is ordered yet, so there is nothing to cancel." if not orders else " ".join(
+            f"Order {o['order_id']} ({item_list(o['items'])}) " + ("can still be cancelled: say \"cancel my order\"."
+                                                                  if o["can_cancel"] else f"can't be cancelled any more: {o['cancel_reason']}")
+            for o in orders))
+    elif p.wants_cancel:
         await cancel(turn, offer)
         if p.names_food and turn.outcome in ("cancelled", "declined"):
             await turn.say("Now tell me what you'd like to order instead.")
@@ -429,7 +441,8 @@ async def cancel(turn: Turn, offer: Optional[dict]) -> None:
     if which and not (turn.prior_pending and any(rules.is_dish(i, which) for i in cart["items"])):
         await cancel_named(turn, which)
         return
-    everything = bool(re.search(r"\b(everything|all|sab)\b", turn.p.text.lower()))
+    text = turn.p.text.lower()
+    everything = bool(re.search(r"\b(everything|all|sab)\b", text))
     if (turn.prior_pending or offer) and not everything:
         turn.prior_pending = None
         st["start_over"] = True
@@ -438,10 +451,12 @@ async def cancel(turn: Turn, offer: Optional[dict]) -> None:
             f" Your earlier order {st['last_order_id']} is not affected; say \"cancel my order\" if you want to cancel that too."
             if st["last_order_id"] else ""))
         return
-    if everything and cart["items"] and not st["last_order_id"]:  # an order from another chat is not part of this
+    this_cart = re.search(r"\bitems?\b|\bthis order\b|\bcart\b", text)
+    if everything and cart["items"] and (this_cart or not st["last_order_id"]):  # an order from another chat is not part of this
         await turn.call("clear_cart")
         turn.cart_changed, turn.prior_pending, st["last_dish"], turn.outcome = False, None, None, "cancelled"
-        await turn.say(f"I emptied your cart ({item_list(cart['items'])}). Nothing was ordered in this chat.")
+        await turn.say(f"I emptied your cart ({item_list(cart['items'])})."
+                       + (f" Your order {st['last_order_id']} is not affected." if st["last_order_id"] else " Nothing was ordered in this chat."))
         return
     res = await turn.call("cancel_order", {"order_id": st["last_order_id"]})
     never_ordered = not res.ok and res.error["code"] == "ORDER_NOT_FOUND"
@@ -481,7 +496,10 @@ async def cancel_named(turn: Turn, which: str) -> None:
                            "\"cancel all my orders\".")
             return
         which = "all"
-    chosen = {"all": orders, "first": orders[-1:], "last": orders[:1]}.get(which)
+    nth = {"first": -1, "second": -2, "third": -3}.get(which)
+    chosen = orders if which == "all" else orders[:1] if which == "last" else None
+    if nth and len(orders) >= -nth:
+        chosen = [orders[nth]]
     if chosen is None:
         chosen = [o for o in orders if any(rules.is_dish(i, which) for i in o["items"])]
         if len(chosen) != 1:
@@ -537,7 +555,10 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
         if agrees and not unsure and not (p.has_request or p.states_limits or p.asks or p.browse or p.custom or p.swap or "?" in p.text):
             await rules.accept_offer(turn, offer)
             return True
-    takes = re.search(r"\b(get|give|add|order|take|want|have)\b", p.text.lower())
+    takes = re.search(r"\b(get|give|add|order|take|want|have)\b(?P<it>(?: (?:me|us|to order|to get|to have|to try|the))* "
+                      r"(?:one|it|that|this|them|those)\b)?", p.text.lower())
+    if p.question and not p.option and not p.dish_query and not (options and p.cheap):
+        return False
     how_many = p.qty_edit and p.qty_edit.op == "set" and not p.qty_edit.target and (takes or not turn.cart_before["items"])
     if not options or p.remove_targets or p.swap or (p.is_edit and not p.option and not how_many):
         return False
@@ -545,6 +566,11 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
     if p.cheap and not p.names_food and re.search(r"\bcheapest\b|\bsabse sast", p.text.lower()):
         with session_scope() as db:
             pick = min(options, key=lambda o: db.get(Dish, o["dish_id"]).price)
+            price = db.get(Dish, pick["dish_id"]).price
+        if p.question:
+            turn.offer(({"id": pick["dish_id"], "name": pick["name"]}, 1))
+            await turn.say(f"The cheapest is **{pick['name']}** from {pick['restaurant']}, ₹{price}. Should I add it?")
+            return True
     elif p.option and (p.option == -1 or p.option <= len(options)):
         pick = options[p.option - 1 if p.option > 0 else -1]
         if p.dish_query and not rules.is_dish(pick, p.dish_query):  # "a chicken biryani from the first one"
@@ -552,7 +578,7 @@ async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool
             return False
     elif p.dish_query and not p.restaurant_query and not p.browse and not p.asks:
         pick = next((o for o in options if rules.is_dish(o, p.dish_query)), None)
-    elif not p.has_request and (how_many or takes and re.search(r"\b(one|it|that|this|them|those)\b", p.text.lower()[takes.end():])):
+    elif not p.has_request and (how_many or takes and takes["it"] and not re.search(r"\bthink\b", p.text.lower())):
         if len({rules.base_name(o["name"]) for o in options}) > 1:
             turn.state["options"] = options
             await turn.say("Which one should I add: " + ", ".join(o["name"] for o in options) + "?")

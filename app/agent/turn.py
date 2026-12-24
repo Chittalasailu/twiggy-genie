@@ -125,7 +125,7 @@ class Turn:
         await self.emit({"type": "text", "delta": text})
 
     # ---------------------------------------------------------------- policy gate
-    def _policy(self, name: str, args: dict) -> Optional[str]:
+    def blocks(self, name: str, args: dict) -> Optional[str]:
         """Why this call is not allowed, or None. Runs for every planner."""
         if name == "place_order" and not self.allow_place:
             return "Orders are placed only after the user replies yes to the current preview."
@@ -188,7 +188,7 @@ class Turn:
         self._n += 1
         cid = f"c{self._n}"
         await self.emit({"type": "tool_call", "id": cid, "name": name, "args": args})
-        block = self._policy(name, args)
+        block = self.blocks(name, args)
         if block:
             self.blocked.append(block)
             res = ToolResult(name, args, False, error={"code": "BLOCKED_BY_GUARDRAIL", "message": block})

@@ -268,7 +268,7 @@ def missing_nearby(turn: Turn) -> bool:
 async def add_dish(turn: Turn, dish: dict, qty: int) -> bool:
     """Add one dish. A cart the user turned down, or one from another restaurant, is replaced."""
     cart = turn.cart_now()
-    if cart["items"] and turn.state.get("start_over"):
+    if cart["items"] and turn.state.get("start_over") and not turn.blocks("add_to_cart", {"dish_id": dish["id"], "quantity": qty, "replace_cart": True}):
         await turn.call("clear_cart")
         await turn.say(f"This replaces {item_list(cart['items'])}.")
         cart = turn.cart_now()
@@ -289,7 +289,7 @@ async def add_dish(turn: Turn, dish: dict, qty: int) -> bool:
 
 async def accept_offer(turn: Turn, offer: dict, qty: Optional[int] = None) -> None:
     """The user agreed to what Genie proposed, at the price and time it showed, so earlier limits no longer apply."""
-    turn.c.update(max_total=None, max_each=None, max_eta=None, spice=None)
+    turn.c.update(max_total=None, max_each=None, max_eta=None, spice=None, avoid_restaurant=None)
     for item in offer.get("items") or [offer]:
         with session_scope() as db:
             dish = db.get(Dish, item["dish_id"])
