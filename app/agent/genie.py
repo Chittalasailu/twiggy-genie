@@ -230,7 +230,7 @@ async def plan(turn: Turn, mode: str) -> None:
     """New requests. The rules planner takes those with one right answer; the LLM takes the open-ended ones."""
     p = turn.p
     exact = (p.items or p.wants_usual or p.wants_last_order or rules.too_many(turn)
-             or (p.dish_query and not p.restaurant_query and rules.missing_nearby(turn)))
+             or (not p.restaurant_query and rules.missing_nearby(turn)))
     if mode != "llm" or exact:
         await rules.plan_request(turn)
         return
@@ -677,6 +677,8 @@ async def plan_llm(turn: Turn) -> None:
         if reply.model and reply.model not in turn.llm_models:
             turn.llm_models.append(reply.model)
         if not reply.tool_calls:
+            if not reply.content and not turn.cart_changed:
+                raise LlmError("the model sent an empty answer")
             break
         messages.append({"role": "assistant", "content": reply.content or None, "tool_calls": [
             {"id": tc["id"], "type": "function", "function": {"name": tc["name"], "arguments": tc["arguments"] or "{}"},
@@ -698,6 +700,9 @@ async def plan_llm(turn: Turn) -> None:
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
         if turn.previewed:
             break  # the app takes over: preview card + wait for yes
+    else:
+        if not turn.cart_changed:
+            raise LlmError(f"no answer after {config.MAX_AGENT_STEPS} steps")
     if not turn.previewed and not turn.cart_changed:
         st["llm_asked"] = "".join(turn.texts).strip().endswith("?")
         turn.outcome = "question" if st["llm_asked"] else "info"

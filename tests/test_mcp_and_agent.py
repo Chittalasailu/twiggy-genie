@@ -215,6 +215,29 @@ def test_llm_failure_after_adding_a_dish_does_not_add_it_twice(base_url, make_us
     assert sum(e["type"] == "tool_call" and e["name"] == "add_to_cart" for e in events) == 1
 
 
+@pytest.mark.parametrize("steps", [
+    [{"calls": [("search_restaurants", {"query": "dosa"})]}] * 20,  # searches until it runs out of steps
+    [{"calls": [("search_restaurants", {"query": "dosa"})], "content": "Let me look."}] * 20,
+    [{"content": ""}],
+])
+def test_llm_that_never_answers_is_replaced_by_the_rules_planner(base_url, make_user, monkeypatch, steps):
+    tok = make_user(diet="veg", allergens=[], city="Bengaluru", budget=1000)["token"]
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    monkeypatch.setattr(genie, "stream_chat", ScriptedLlm(steps))
+    outs, events, _ = chat(base_url, tok, ["a masala dosa"])
+    assert outs[0]["outcome"] == "preview" and "Masala Dosa" in outs[0]["reply"]
+    assert any(e["type"] == "notice" for e in events)
+
+
+def test_a_cuisine_nobody_nearby_sells_does_not_need_the_llm(base_url, make_user, monkeypatch):
+    tok = make_user(diet="veg", allergens=["tree_nut"], city="Mumbai")["token"]
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    scripted = ScriptedLlm([])
+    monkeypatch.setattr(genie, "stream_chat", scripted)
+    outs, _, _ = chat(base_url, tok, ["a dessert under 150"])
+    assert not scripted.seconds and "Mumbai" in outs[0]["reply"] and outs[0]["outcome"] == "alternative"
+
+
 def test_time_limit_is_shared_by_all_steps_of_a_message(base_url, make_user, monkeypatch):
     tok = make_user(diet="veg", allergens=[], city="Bengaluru", budget=1000)["token"]
     monkeypatch.setattr(genie, "llm_enabled", lambda: True)

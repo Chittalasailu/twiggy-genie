@@ -254,11 +254,13 @@ async def offer_instead(turn: Turn, why: str) -> None:
 
 
 def missing_nearby(turn: Turn) -> bool:
-    """The user named a dish with a word (say "biryani") that no open restaurant in their city has on its menu."""
+    """No open restaurant in the user's city has the dish they named on its menu, or serves the cuisine they named."""
+    p, nearby = turn.p, (Restaurant.city == turn.user["city"], Restaurant.is_open.is_(True))
     with session_scope() as db:
-        names = db.scalars(select(Dish.name).join(Restaurant).where(
-            Restaurant.city == turn.user["city"], Restaurant.is_open.is_(True)).distinct()).all()
-    return not words(turn.p.dish_query) <= {w for n in names for w in words(n)}
+        if p.dish_query:
+            names = db.scalars(select(Dish.name).join(Restaurant).where(*nearby).distinct()).all()
+            return not words(p.dish_query) <= {w for n in names for w in words(n)}
+        return bool(p.cuisine) and not db.scalar(select(Restaurant.id).where(*nearby, Restaurant.cuisine == p.cuisine).limit(1))
 
 
 # =============================================================================== adding dishes
