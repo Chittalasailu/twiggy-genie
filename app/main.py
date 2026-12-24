@@ -50,6 +50,16 @@ async def lifespan(app: FastAPI):
     sim.cancel()
 
 
+class WebFiles(StaticFiles):
+    """Without this header browsers may keep running the previous app.js after a deploy. Unchanged files still cost
+    only a 304."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Twiggy Commerce API + MCP", version="1.0.0", lifespan=lifespan)
     mcp_app = mcp_asgi_app()
@@ -81,7 +91,7 @@ def create_app() -> FastAPI:
         log.error("database error", exc_info=exc)
         return JSONResponse(status_code=503, content={"error": "TEMPORARY_ERROR", "message": "Something went wrong. Try again."})
 
-    app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")
+    app.mount("/", WebFiles(directory=config.WEB_DIR, html=True), name="web")
     return app
 
 

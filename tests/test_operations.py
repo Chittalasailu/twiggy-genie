@@ -43,3 +43,10 @@ def test_demo_logins_work_and_get_their_profile_back_on_start(base_url):
     for u in seed._DEMO_USERS:
         r = httpx.post(f"{base_url}/api/auth/login", json={"email": u["email"], "password": seed.DEMO_PASSWORD})
         assert r.status_code == 200 and r.json()["profile"]["diet"] == u["diet"]
+
+
+def test_browsers_check_for_a_new_web_app_after_a_deploy(base_url):
+    for path in ("/", "/app.js", "/styles.css", "/group.html"):
+        r = httpx.get(base_url + path)
+        assert r.headers["cache-control"] == "no-cache"
+        assert httpx.get(base_url + path, headers={"If-None-Match": r.headers["etag"]}).status_code == 304
