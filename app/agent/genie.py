@@ -43,7 +43,8 @@ CATEGORY_QUERY = {"dessert": "dessert", "breakfast": "breakfast", "light": "ligh
 def new_state() -> dict:
     return {
         "messages": [],
-        "constraints": {"allergens": [], "diet": None, "max_total": None, "max_eta": None, "spice": None},
+        "constraints": {"allergens": [], "diet": None, "max_total": None, "max_eta": None, "spice": None,
+                        "avoid": [], "avoid_always": []},
         "pending": None,
         "offer": None,
         "clarify": None,
@@ -121,6 +122,13 @@ class Turn:
     def diet(self) -> str:
         return stricter(self.user["diet"], self.c["diet"]) or "nonveg"
 
+    def avoided(self, dish_name: str) -> Optional[str]:
+        """The food the user asked to leave out that this dish name contains, if any."""
+        for food in [*self.c.get("avoid_always", []), *self.c.get("avoid", [])]:
+            if _words(food) <= _words(dish_name):
+                return food
+        return None
+
     def cart_now(self) -> dict:
         with session_scope() as db:
             return cart_out(db, db.get(User, self.user["id"])).model_dump()
@@ -148,6 +156,9 @@ class Turn:
                 problems = check_dish(dish, self.diet(), self.allergens())
                 if problems:
                     return problems[0]["message"] + ". Blocked by Genie's guardrails."
+                food = self.avoided(dish.name)
+                if food:
+                    return f"{dish.name} has {food}, which the user asked to leave out. Blocked by Genie's guardrails."
                 limit = self.c.get("max_total")
                 if limit:
                     cart = cart_out(db, db.get(User, self.user["id"]))
@@ -315,6 +326,10 @@ async def handle(turn: Turn, mode: str) -> None:
             c["allergens"].append(a)
     if p.diet:
         c["diet"] = stricter(c["diet"], p.diet)
+    c["avoid_always"] = sorted(set(c.get("avoid_always", [])) | set(p.avoid_always))
+    if p.unchecked_allergy:
+        await turn.say(f"Please note: Twiggy's menus don't label {p.unchecked_allergy}, so I can't check dishes for it. "
+                       "Ask the restaurant before you eat.")
 
     # 1. A preview is waiting for an answer.
     if st.get("pending"):
@@ -328,7 +343,7 @@ async def handle(turn: Turn, mode: str) -> None:
             turn.outcome = "declined"
             await turn.say("No problem, I haven't placed anything. Tell me what to change, or ask for something else.")
             return
-    elif p.deny and not p.is_modification and not p.has_food_anchor:
+    elif p.deny and not p.wants_cancel and not p.is_modification and not p.has_food_anchor:
         turn.outcome = "info"
         await turn.say("Okay! Tell me whenever you want to order something.")
         return
@@ -409,6 +424,7 @@ async def handle(turn: Turn, mode: str) -> None:
     # 6. Per-request limits (allergens and diet above are sticky; these reset with each new request).
     if not p.is_modification:
         c["max_total"], c["max_eta"], c["spice"] = p.max_total, p.max_eta, p.spice
+        c["avoid"] = list(p.avoid)
     elif p.max_total:
         c["max_total"] = p.max_total
     elif p.quantity_is_modifier:
@@ -420,12 +436,58 @@ async def handle(turn: Turn, mode: str) -> None:
         await refuse_with_alternatives(turn, conflict)
         return
 
-    # 8. Plan with the LLM or the rules planner, then always preview a changed cart.
-    if mode == "llm":
+    # 8. A food nobody sells ("pizza"): say so, and offer something instead of adding it.
+    if p.off_menu:
+        foods = " or ".join(p.off_menu)
+        if p.dish_query:
+            await turn.say(f"No restaurant on Twiggy sells {foods}, so I left that out.")
+        elif p.is_modification:
+            turn.outcome = "no_match"
+            await turn.say(f"No restaurant on Twiggy sells {foods}. Want something else?")
+            return
+        else:
+            await offer_instead(turn, f"No restaurant on Twiggy sells {foods}.", p.quantity or 1)
+            return
+
+    # 9. Plan with the LLM or the rules planner, then always preview a changed cart. When a named dish isn't sold
+    # nearby, the rules planner offers a substitute and waits for a yes; the LLM would add one.
+    if mode == "llm" and not missing_nearby(turn):
         await plan_llm(turn)
     else:
         await plan_rules(turn)
     await finish_cart(turn)
+
+
+def missing_nearby(turn: Turn) -> bool:
+    """The user named a dish with a word (say "biryani") that no open restaurant in their city has on its menu."""
+    p = turn.p
+    if not p.dish_query or p.is_modification or p.restaurant_query:
+        return False
+    with session_scope() as db:
+        names = db.scalars(select(Dish.name).join(Restaurant).where(
+            Restaurant.city == turn.user["city"], Restaurant.is_open.is_(True)).distinct()).all()
+    return not _words(p.dish_query) <= {w for n in names for w in _words(n)}
+
+
+async def offer_instead(turn: Turn, why: str, qty: int) -> None:
+    """Offer (never add) the best dish that keeps the user's diet, allergens, price and time limits."""
+    c = turn.c
+    res = await turn.call("search_restaurants", {
+        "veg_only": True if turn.diet() in ("veg", "jain") else None,
+        "max_price": (c["max_total"] // qty) if c.get("max_total") else None, "max_eta_minutes": c.get("max_eta"),
+        "exclude_allergens": turn.allergens() or None, "sort_by": "rating", "limit": 8})
+    options = [d for d in _flatten(res.data) if fits(turn, d, qty, strict_spice=False)] if res.ok else []
+    if not options:
+        turn.outcome = "no_match"
+        await turn.say(f"{why} Nothing else nearby fits your limits either. Want to try something else?")
+        return
+    best = max(options, key=lambda d: score(turn, d))
+    turn.outcome = "alternative"
+    turn.state["offer"] = {"dish_id": best["id"], "name": best["name"], "quantity": qty}
+    limit = f" under ₹{c['max_total']}" if c.get("max_total") else ""
+    count = f"{qty} × " if qty > 1 else ""
+    await turn.say(f"{why} A safe pick{limit} instead: {count}**{best['name']}** from {best['_r_name']}, "
+                   f"₹{best['price'] * qty}, about {best['eta_minutes']} min. Should I add it?")
 
 
 async def keep_open_preview(turn: Turn) -> None:
@@ -633,7 +695,7 @@ def fits(turn: Turn, d: dict, qty: int, strict_spice: bool = True) -> bool:
     c = turn.c
     if not d.get("allowed_for_you", True):
         return False
-    if set(d.get("allergens", [])) & set(turn.allergens()):
+    if set(d.get("allergens", [])) & set(turn.allergens()) or turn.avoided(d["name"]):
         return False
     if turn.diet() in ("veg", "jain") and d.get("veg_type") != "veg":
         return False
@@ -740,7 +802,20 @@ async def plan_rules(turn: Turn) -> None:
         if p.dish_query:
             words = _words(p.dish_query)
             named = [d for d in dishes if words & _words(d["name"])]
-            dishes = named or dishes
+            if not named:  # offer the best dish there instead of adding something the user didn't ask for
+                options = [d for d in dishes if fits(turn, d, qty)]
+                name = menu["restaurant"]["name"]
+                if not options:
+                    turn.outcome = "no_match"
+                    await turn.say(f"{name} doesn't sell {p.dish_query}, and nothing else there fits your limits.")
+                    return
+                best = max(options, key=lambda d: d["rating"])
+                turn.outcome = "alternative"
+                st["offer"] = {"dish_id": best["id"], "name": best["name"], "quantity": qty}
+                await turn.say(f"{name} doesn't sell {p.dish_query}. Its best option for you is **{best['name']}**, "
+                               f"₹{best['price'] * qty}, about {best['eta_minutes']} min. Should I add it?")
+                return
+            dishes = named
         options = [d for d in dishes if fits(turn, d, qty)]
         if not options:
             turn.outcome = "alternative"
@@ -932,7 +1007,7 @@ You help the user find food and build a cart using the Twiggy tools.
 Rules:
 - Use the tools for every fact. Never invent restaurants, dishes, prices, ETAs or ids.
 - The server already hides dishes that break the user's diet or allergens. Also respect the session
-  constraints below (extra allergens, price limit, ETA, spice).
+  constraints below (extra allergens, foods to leave out, price limit, ETA, spice).
 - After adding or changing cart items, call preview_order. You cannot place orders: the app places the
   order itself only after the user replies "yes" to the preview. Never say an order is placed.
 - The app has already checked that this request is specific enough to act on, so act: do not ask the user to
@@ -986,7 +1061,8 @@ async def plan_llm(turn: Turn) -> None:
         "profile": {k: turn.user[k] for k in ("diet", "allergens", "budget", "city")},
         "session_constraints": {"effective_diet": turn.diet(), "allergens": turn.allergens(),
                                 "max_total_rupees": turn.c.get("max_total"), "max_eta_minutes": turn.c.get("max_eta"),
-                                "spice": turn.c.get("spice")},
+                                "spice": turn.c.get("spice"),
+                                "foods_to_leave_out": [*turn.c.get("avoid_always", []), *turn.c.get("avoid", [])]},
         "parsed_request": turn.p.summary(),
         "cart": {k: v for k, v in turn.cart_now().items() if k in ("restaurant_id", "restaurant_name", "items", "total")},
         "last_dish": st.get("last_dish"),

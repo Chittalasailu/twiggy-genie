@@ -11,12 +11,14 @@ import json
 import math
 import re
 from datetime import datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Iterable, Optional
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
 from . import config
+from .db import session_scope
 from .geo import CITY_CENTERS, eta_minutes, normalize_city, road_km, travel_minutes
 from .guardrails import (
     check_dish,
@@ -179,9 +181,18 @@ def _tokens(text: str) -> list[str]:
     return [_stem(t) for t in re.findall(r"[a-z]+", text.lower()) if t not in _STOPWORDS]
 
 
+@lru_cache(maxsize=1)
+def _food_words() -> frozenset:
+    """Every word of a dish or cuisine name in the catalog (cached; the catalog is seeded once)."""
+    with session_scope() as db:
+        names = [*db.scalars(select(Dish.name).distinct()), *db.scalars(select(Restaurant.cuisine).distinct())]
+    return frozenset(t for n in names for t in _tokens(n))
+
+
 def _haystack(d: Dish, r: Restaurant) -> set[str]:
     # Restaurant names are brand names ("Biryani Express" may sell rolls), so they are matched separately.
-    words = f"{d.name} {r.cuisine}"
+    # "Biryani" is both a cuisine and a dish: only dishes that are biryanis match it, not a biryani place's desserts.
+    words = d.name if r.cuisine == "Biryani" else f"{d.name} {r.cuisine}"
     lname = d.name.lower()
     for rx, tag in _TAGS:
         if rx.search(lname):
@@ -219,6 +230,7 @@ def search_restaurants(
     blocked_allergens = sorted(set(list(user.allergens or []) + extra))
     limit = max(1, min(int(limit or 10), 25))
     q_tokens = _tokens(query or "")
+    names_a_place = bool(q_tokens) and not set(q_tokens) <= _food_words()
     cuisine_l = (cuisine or "").strip().lower()
 
     rows = db.scalars(
@@ -239,7 +251,8 @@ def search_restaurants(
         dist = _distance(user, r)
         if dist > config.MAX_DELIVERY_KM:
             continue
-        name_hit = bool(q_tokens) and set(q_tokens) <= set(_tokens(r.name))
+        # "biryani" asks for the dish, not for everything sold at "Biryani Express"; "biryani express" is the place.
+        name_hit = names_a_place and set(q_tokens) <= set(_tokens(r.name))
         matched = []
         for d in r.dishes:
             if veg_only and d.veg_type != "veg":

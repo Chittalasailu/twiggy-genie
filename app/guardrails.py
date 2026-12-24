@@ -29,7 +29,7 @@ _ALLERGEN_ALIASES = {
     "peanut": ["peanut"], "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"],
     "tree_nut": ["tree_nut"], "tree nut": ["tree_nut"], "tree nuts": ["tree_nut"], "treenut": ["tree_nut"],
     "cashew": ["tree_nut"], "cashews": ["tree_nut"], "almond": ["tree_nut"], "almonds": ["tree_nut"],
-    "pistachio": ["tree_nut"], "walnut": ["tree_nut"], "kaju": ["tree_nut"], "badam": ["tree_nut"],
+    "pistachio": ["tree_nut"], "pistachios": ["tree_nut"], "walnut": ["tree_nut"], "walnuts": ["tree_nut"], "kaju": ["tree_nut"], "badam": ["tree_nut"],
     "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],
     "egg": ["egg"], "eggs": ["egg"], "anda": ["egg"],
     "shellfish": ["shellfish"], "prawn": ["shellfish"], "prawns": ["shellfish"], "shrimp": ["shellfish"],
