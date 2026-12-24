@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Optional
+from typing import Optional, Sequence
 
 from sqlalchemy import select
 
@@ -16,7 +16,7 @@ from ..db import session_scope
 from ..guardrails import check_dish, diet_label
 from ..models import Dish, Restaurant
 from ..text import words
-from .parser import Item, Parsed, catalog
+from .parser import Edit, Item, Parsed, catalog
 from .turn import Turn, item_list, payable
 
 CUISINE_WORD = {"Desserts": "dessert", "Street Food": "street food", "Healthy": "healthy food"}
@@ -57,7 +57,7 @@ def allowed(turn: Turn, d: dict) -> bool:
 
 def fits(turn: Turn, d: dict, qty: int, strict_spice: bool = True) -> bool:
     c = turn.c
-    if not allowed(turn, d):
+    if not allowed(turn, d) or turn.avoids_restaurant(d["_r_name"]):
         return False
     if c.get("max_total") and d["price"] * qty > c["max_total"]:
         return False
@@ -575,7 +575,7 @@ async def set_line(turn: Turn, line: dict, qty: int) -> None:
         turn.state["last_dish"] = {"dish_id": line["dish_id"], "name": line["name"]}
 
 
-async def edit_cart(turn: Turn) -> None:
+async def edit_cart(turn: Turn, removed: Sequence[dict] = ()) -> None:
     p = turn.p
     items = turn.cart_now()["items"]
     for target in p.remove_targets:
@@ -583,8 +583,8 @@ async def edit_cart(turn: Turn) -> None:
         line = await find_line(turn, items, None if target == "it" else target, "remove") if items else None
         if line:
             await set_line(turn, line, 0)
-    if p.qty_edit:
-        await edit_quantity(turn, items)
+    for edit in p.qty_edits or [p.qty_edit] if p.qty_edit else []:
+        await edit_quantity(turn, turn.cart_now()["items"] if p.qty_edits else items, edit)
     restyle = p.less_spicy or p.more_spicy or p.cheaper
     if restyle and p.add_more and p.names_food:  # "make it less spicy and add an idli"
         turn.p = replace(p, dish_query=None, items=[], cuisine=None, category=None, add_more=False)
@@ -592,13 +592,13 @@ async def edit_cart(turn: Turn) -> None:
         turn.p, turn.c["spice"] = p, None
         await add_more(turn)
     elif p.swap or (restyle and not p.names_food):
-        await swap(turn)
+        await swap(turn, removed)
     elif p.add_more or (p.names_food and (p.remove_targets or p.qty_edit)):
         await add_more(turn)
 
 
-async def edit_quantity(turn: Turn, items: list[dict]) -> None:
-    op, n, target = turn.p.qty_edit
+async def edit_quantity(turn: Turn, items: list[dict], edit: Edit) -> None:
+    op, n, target = edit
     if not items:  # "make it two" right after the cart was emptied or ordered
         last = turn.state["last_dish"]
         await add_dish(turn, {"id": last["dish_id"], "name": last["name"]}, max(1, abs(n)))
@@ -615,7 +615,7 @@ async def edit_quantity(turn: Turn, items: list[dict]) -> None:
         await set_line(turn, line, {"set": n, "add": line["quantity"] + n, "times": line["quantity"] * n}[op])
 
 
-async def swap(turn: Turn) -> None:
+async def swap(turn: Turn, removed: Sequence[dict] = ()) -> None:
     p, st, cart = turn.p, turn.state, turn.cart_now()
     if not cart["items"]:
         await plan_request(turn)
@@ -624,7 +624,9 @@ async def swap(turn: Turn) -> None:
         st["start_over"] = True
         await plan_request(turn)
         return
-    line = await find_line(turn, cart["items"], p.swap_target, "swap")
+    # "replace the dal with something without dairy": drop_unsafe has already taken the dal out.
+    gone = next((r for r in removed if p.swap_target and is_dish(r, p.swap_target)), None)
+    line = gone or await find_line(turn, cart["items"], p.swap_target, "swap")
     if not line:
         return
     qty = p.quantity or line["quantity"]
@@ -644,7 +646,8 @@ async def swap(turn: Turn) -> None:
     elif p.cheaper:
         options = [d for d in options if d["price"] < line["unit_price"]]
     elif not (p.less_spicy or p.more_spicy):  # "something else"
-        options = [d for d in options if base_name(d["name"]) != base_name(line["name"])]
+        names = {base_name(i["name"]) for i in [line, *cart["items"]]}
+        options = [d for d in options if base_name(d["name"]) not in names]
     if p.less_spicy or turn.p.spice == "mild":
         options = [d for d in options if d["spice_level"] < line["spice_level"]]
     elif p.more_spicy or turn.p.spice == "hot":
@@ -655,12 +658,14 @@ async def swap(turn: Turn) -> None:
         await turn.say(f"{cart['restaurant_name']} has no {kind}dish to swap for {line['name']} that fits your limits.")
         return
     old = words(base_name(line["name"]))
-    best = max(options, key=lambda d: (len(old & words(d["name"])), -abs(line["spice_level"] - 1 - d["spice_level"]), d["rating"]))
-    await turn.call("update_cart_item", {"dish_id": line["dish_id"], "quantity": 0})
+    best = max(options, key=lambda d: (len(old & words(d["name"])), d["veg_type"] == line["veg_type"],
+                                       -abs(line["spice_level"] - 1 - d["spice_level"]), d["rating"]))
+    if not gone:
+        await turn.call("update_cart_item", {"dish_id": line["dish_id"], "quantity": 0})
     if await add_dish(turn, best, qty):
         await turn.say(f"Swapped {line['name']} (₹{line['unit_price']}, spice {line['spice_level']}/5) for {best['name']} "
                        f"(₹{best['price']}, spice {best['spice_level']}/5).")
-    else:
+    elif not gone:
         await turn.call("add_to_cart", {"dish_id": line["dish_id"], "quantity": line["quantity"]})
 
 
@@ -733,8 +738,13 @@ async def answer(turn: Turn) -> None:
         late = p.max_eta and cart["eta_minutes"] > p.max_eta
         out.append(("Not that fast: about" if late else "About") + f" {cart['eta_minutes']} minutes after you order.")
     if "price" in p.asks:
-        out.append(f"{item_list(cart['items'])}: ₹{cart['total']} of food, **₹{payable(cart)} to pay** with delivery, "
-                   "platform fee and GST.")
+        limit = p.max_total or p.max_each
+        verdict = "" if not limit else "Yes. " if payable(cart) <= limit else "No. "
+        out.append(f"{verdict}{item_list(cart['items'])}: ₹{cart['total']} of food, **₹{payable(cart)} to pay** with "
+                   "delivery, platform fee and GST.")
+        if p.what_if and p.what_if.op == "set" and len(lines) == 1:
+            i, n = lines[0], p.what_if.n
+            out.append(f"{n} × {i['name']} would be ₹{i['unit_price'] * n} of food. Say \"make it {n}\" to see the full price.")
     if "address" in p.asks:
         out.append(f"To {turn.user['address'] or turn.user['city'] + ' city centre'}. You can change it in your profile.")
     for i in lines:
@@ -773,11 +783,18 @@ async def answer_about(turn: Turn, items: list[dict]) -> None:
         with session_scope() as db:
             rid = db.get(Dish, i["dish_id"]).restaurant_id
         if rid not in menus:
-            menus[rid] = (await turn.call("get_menu", {"restaurant_id": rid})).data
+            res = await turn.call("get_menu", {"restaurant_id": rid})
+            if not res.ok:
+                await turn.say(f"I can't look that up right now: {res.error['message']}")
+                return
+            menus[rid] = res.data
         d = next(d for d in menus[rid]["dishes"] if d["id"] == i["dish_id"])
         parts = dish_facts(p, d, menus[rid]["restaurant"]["rating"])
         if "price" in p.asks:
-            parts.append(price_of(d, i.get("quantity") or 1) + " before delivery and GST")
+            qty = p.what_if.n if p.what_if and p.what_if.op == "set" else i.get("quantity") or 1
+            limit = p.max_total or p.max_each
+            verdict = "" if not limit else "yes, " if d["price"] * qty <= limit else "no, "
+            parts.append(verdict + price_of(d, qty) + " before delivery and GST")
         if "eta" in p.asks:
             parts.append(f"about {d['eta_minutes']} minutes after you order")
         if parts:

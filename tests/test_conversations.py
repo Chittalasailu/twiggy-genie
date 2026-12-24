@@ -66,7 +66,8 @@ def test_a_question_is_about_the_offer_and_not_the_cart(base_url, make_user):
     (["masala dosa", "no", "cancel my order"], []),
     (["masala dosa", "yes", "idli sambar", "cancel everything"], ["CANCELLED"]),
 ])
-def test_cancel_everything_empties_the_cart(base_url, make_user, messages, statuses):
+def test_cancel_everything_empties_the_cart(base_url, make_user, monkeypatch, messages, statuses):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 60)  # the order must not reach the kitchen first
     outs, cart, orders = talk(base_url, make_user, messages)
     assert not cart and "emptied your cart" in outs[-1]["reply"] and [o.status for o in orders] == statuses
 
@@ -259,3 +260,147 @@ def test_chats_and_web_clicks_at_the_same_time(base_url, make_user):
         finally:
             chatting.clear()
         assert all("error" not in o for o in outcomes) and all(f.result() == {200} for f in clicked)
+
+
+# --------------------------------------------------------------------------- found by trying to break it
+
+@pytest.mark.parametrize("messages, cart", [
+    # "don't" is never carried out as the opposite
+    (["masala dosa", "don't remove the dosa"], {"Masala Dosa": 1}),
+    (["masala dosa", "don't cancel the dosa"], {"Masala Dosa": 1}),
+    (["masala dosa", "don't add anything else"], {"Masala Dosa": 1}),
+    (["masala dosa", "don't make it two"], {"Masala Dosa": 1}),
+    (["masala dosa", "dosa mat hatao"], {"Masala Dosa": 1}),
+    (["masala dosa", "don't remove the dosa, just add an idli"], {"Masala Dosa": 1, "Idli Sambar": 1}),
+    # both halves of an edit count
+    (["2 masala dosa and 2 idli", "remove one idli and one dosa"], {"Masala Dosa": 1, "Idli Sambar": 1}),
+    (["masala dosa and idli", "make the dosa 2 and idli 4"], {"Masala Dosa": 2, "Idli Sambar": 4}),
+    (["2 masala dosa and 5 idli", "change idli to 2 and dosa to 3"], {"Masala Dosa": 3, "Idli Sambar": 2}),
+    (["2 masala dosa and 2 idli", "one less dosa and one more idli"], {"Masala Dosa": 1, "Idli Sambar": 3}),
+    # questions, conditions and remarks change nothing
+    (["masala dosa", "is it under 200?"], {"Masala Dosa": 1}),
+    (["masala dosa", "yes if it's under 100 rupees"], {"Masala Dosa": 1}),
+    (["masala dosa", "only if it arrives in 10 minutes"], {"Masala Dosa": 1}),
+    (["masala dosa", "how much if I make it two?"], {"Masala Dosa": 1}),
+    (["masala dosa", "what if I add an idli?"], {"Masala Dosa": 1}),
+    (["masala dosa", "what do you have other than masala dosa?"], {"Masala Dosa": 1}),
+    # quantities
+    (["pav bhaji 3 plates"], {"Pav Bhaji": 3}),
+    (["dosa for 2 adults and 3 kids"], {"Masala Dosa": 5}),
+    (["pizza", "yes, two"], {"Medu Vada": 2}),
+    (["pizza", "yes but two of them"], {"Medu Vada": 2}),
+    # turning an offer down
+    (["pizza", "ok i'll pass"], {}),
+    (["pizza", "okay let me think"], {}),
+    (["pizza", "yes but not that one"], {}),
+    (["pizza", "make it zero"], {}),
+    (["pizza", "don't add it"], {}),
+    # "to" is not always a number
+    (["masala dosa", "add to my order an idli"], {"Masala Dosa": 1, "Idli Sambar": 1}),
+    (["what do you have for dessert?", "not the first, the second one"], {"Fruit Custard": 1}),
+    (["what do you have for dessert?", "the cheapest one"], {"Fruit Custard": 1}),
+    (["2 masala dosa and an idli", "remove it", "clear the cart", "masala dosa"], {"Masala Dosa": 1}),
+    (["masala dosa and 2 idli", "cancel one of the idlis"], {"Masala Dosa": 1, "Idli Sambar": 1}),
+    (["remove one dosa"], {}),
+    (["masala dosa", "I can't eat fish"], {"Masala Dosa": 1}),
+    (["masala dosa", "I don't want to remove anything"], {"Masala Dosa": 1}),
+    (["masala dosa", "don't forget the idli"], {"Masala Dosa": 1, "Idli Sambar": 1}),
+    (["how much is a masala dosa?", "two please"], {"Masala Dosa": 2}),
+    (["masala dosa", "yes but not from there"], {"Masala Dosa": 1}),
+])
+def test_cart_after_a_tricky_conversation(base_url, make_user, messages, cart):
+    _, got, orders = talk(base_url, make_user, messages)
+    assert got == cart and not orders
+
+
+@pytest.mark.parametrize("before, question, answer", [
+    ("masala dosa", "is it under 200?", "No"), ("masala dosa", "is it under 1000?", "Yes"),
+    ("masala dosa", "can it come within 10 minutes?", "Not that fast"), ("pizza", "is it under 200?", "No"),
+])
+def test_conditions_are_checked_against_the_cart_or_offer(base_url, make_user, before, question, answer):
+    outs, _, _ = talk(base_url, make_user, [before, question])
+    assert outs[1]["reply"].startswith(answer) or f": {answer.lower()}" in outs[1]["reply"].lower()
+
+
+@pytest.mark.parametrize("answer, food", [
+    ("fish", "fish"), ("it's rice", "biryani"), ("peanut", "peanut"), ("sesame", None), ("peanuts and milk", "dairy")])
+def test_the_answer_to_which_allergy_is_never_ordered(base_url, make_user, answer, food):
+    for first in ([], ["show me peanut dishes"], ["pizza"]):
+        outs, cart, orders = talk(base_url, make_user, [*first, "I have an allergy", answer], city="Mumbai")
+        assert not cart and not orders
+        assert ("can't check" in outs[-1]["reply"]) == (food is None)
+
+
+def test_nothing_is_ordered_while_an_allergy_is_unclear(base_url, make_user):
+    outs, _, orders = talk(base_url, make_user, ["masala dosa", "I have an allergy", "yes", "yes"])
+    assert not orders and "Which food" in outs[-1]["reply"]
+    outs, _, _ = talk(base_url, make_user, ["masala dosa", "I have an allergy", "no allergy, sorry", "yes"])
+    assert outs[-1]["outcome"] == "placed"
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "I have an allergy", "clear the cart", "I can't eat fish", "yes"])
+    assert "which food" in outs[2]["reply"] and not cart
+
+
+def test_an_allergy_the_menus_do_not_label_is_not_lost_in_a_list(base_url, make_user):
+    outs, _, _ = talk(base_url, make_user, ["I'm allergic to peanuts and sesame", "lemon rice"])
+    assert "don't label sesame" in outs[0]["reply"] and "peanut" in outs[1]["reply"]
+
+
+def test_laughing_is_not_a_yes(base_url, make_user):
+    assert not talk(base_url, make_user, ["masala dosa", "ha ha"])[2]
+
+
+def test_no_onion_no_garlic_applies_to_the_cart(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "I'm fasting today, no onion no garlic"])
+    assert "Masala Dosa" not in cart and "out of your cart" in outs[1]["reply"]
+
+
+@pytest.mark.parametrize("message, statuses", [
+    ("cancel my first order", ["CANCELLED", "PLACED"]), ("cancel both orders", ["CANCELLED", "CANCELLED"]),
+    ("cancel the dosa order", ["CANCELLED", "PLACED"]), ("cancel the pav bhaji order", ["PLACED", "CANCELLED"]),
+    ("cancel my order", ["PLACED", "CANCELLED"]), ("cancel one of them", ["PLACED", "PLACED"]),
+])
+def test_cancels_the_order_that_was_named(base_url, make_user, monkeypatch, message, statuses):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    _, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "pav bhaji", "yes", message])
+    assert [o.status for o in sorted(orders, key=lambda o: o.placed_at)] == statuses
+
+
+def test_a_placed_order_is_not_edited(base_url, make_user, monkeypatch):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    outs, cart, orders = talk(base_url, make_user, ["masala dosa", "yes", "change my order to pav bhaji"])
+    assert "already placed" in outs[2]["reply"] and not cart and len(orders) == 1
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "yes", "add an idli to that order"])
+    assert "new order" in outs[2]["reply"] and cart == {"Idli Sambar": 1}
+    for message in ("remove the dosa", "cancel one of the dosas"):
+        outs, cart, _ = talk(base_url, make_user, ["2 masala dosa", "yes", message])
+        assert "already placed" in outs[2]["reply"] and not cart
+
+
+@pytest.mark.parametrize("message, avoided", [
+    ("pav bhaji not from Urban Junction 109", "Urban Junction 109"),
+    ("masala dosa, but not from Sweet Corner 85", "Sweet Corner 85"),
+    ("anything except from Biryani Express 31, a dessert", "Biryani Express 31"),
+    ("masala dosa not from sweet corner", "Sweet Corner"),
+])
+def test_an_excluded_restaurant_is_left_out(base_url, make_user, message, avoided):
+    outs, cart, _ = talk(base_url, make_user, [message])
+    assert cart and avoided not in outs[0]["reply"]
+
+
+def test_veg_in_one_dish_name_does_not_make_the_order_vegetarian(base_url, make_user):
+    _, cart, _ = talk(base_url, make_user, ["1 veg biryani and 2 chicken biryani"], city="Hyderabad")
+    assert cart == {"Paneer Biryani": 1, "Hyderabadi Chicken Biryani": 2}
+
+
+def test_veg_said_about_the_cart_takes_meat_out(base_url, make_user):
+    ordered = ["1 veg biryani and 2 chicken biryani"]
+    outs, cart, _ = talk(base_url, make_user, [*ordered, "veg only please"], city="Hyderabad")
+    assert cart == {"Paneer Biryani": 1} and "out of your cart" in outs[1]["reply"]
+    outs, cart, _ = talk(base_url, make_user, [*ordered, "make the veg one 2"], city="Hyderabad")
+    assert cart == {"Paneer Biryani": 1, "Hyderabadi Chicken Biryani": 2} and "Everything in your cart fits" not in outs[1]["reply"]
+
+
+def test_someone_elses_food_rule_is_not_a_dish(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, [
+        "Hi! dad is diabetic, mum doesn't eat egg, and I'd like something South Indian for the 3 of us, not too spicy, under 1200 total"])
+    assert "matches egg" not in outs[0]["reply"] and list(cart.values()) == [3]

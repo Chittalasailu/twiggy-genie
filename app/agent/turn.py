@@ -25,11 +25,12 @@ def new_state() -> dict:
         # allergens, diet and avoid_always hold for the whole chat; the rest belongs to the latest request
         "constraints": {"allergens": [], "diet": None, "avoid_always": [], "request_diet": None, "avoid": [],
                         "max_total": None, "max_each": None, "max_eta": None, "min_rating": None, "spice": None,
-                        "limit_from": 0},
+                        "avoid_restaurant": None, "limit_from": 0},
         "pending": None,  # the preview waiting for a yes
         "offer": None,  # dishes Genie proposed, added on a yes
         "options": [],  # the last list shown, for "the second one"
         "clarify": None,  # the question Genie asked: {"original": message, "which": True if about a cart line}
+        "allergy_open": None,  # the message that mentioned an allergy without the food; no order until that is answered
         "llm_asked": False,  # the LLM ended its reply with a question
         "start_over": False,  # the user said no to the cart: the next request replaces it
         "suggested": None,  # the dish Genie chose for an open request ("dinner")
@@ -94,6 +95,9 @@ class Turn:
                 return food
         return None
 
+    def avoids_restaurant(self, name: str) -> bool:
+        return bool(self.c["avoid_restaurant"]) and self.c["avoid_restaurant"] in name.lower()
+
     def cart_now(self) -> dict:
         with session_scope() as db:
             return commerce.cart_out(db, db.get(User, self.user["id"])).model_dump()
@@ -101,11 +105,13 @@ class Turn:
     def unsafe_lines(self) -> list[tuple[dict, str]]:
         """Cart lines that break a diet or allergy, including one the user only mentioned in this chat."""
         out = []
-        diet = stricter(self.user["diet"], self.c["diet"])
+        p = self.p
+        diet = stricter(self.user["diet"], self.c["diet"], p.request_diet if p.diet_only else None)
+        asked_to_avoid = [] if p.question else p.avoid  # "what else do you have, other than dosa?" is no reason to remove it
         with session_scope() as db:
             for line in commerce.cart_out(db, db.get(User, self.user["id"])).items:
                 problems = check_dish(db.get(Dish, line.dish_id), diet, self.allergens())
-                food = self.avoided(line.name, [*self.c.get("avoid_always", []), *self.p.avoid])
+                food = self.avoided(line.name, [*self.c.get("avoid_always", []), *asked_to_avoid])
                 if problems:
                     out.append((line.model_dump(), problems[0]["message"]))
                 elif food:
@@ -123,6 +129,8 @@ class Turn:
         """Why this call is not allowed, or None. Runs for every planner."""
         if name == "place_order" and not self.allow_place:
             return "Orders are placed only after the user replies yes to the current preview."
+        if name == "place_order" and self.state["allergy_open"]:
+            return "The user mentioned an allergy and has not said to which food."
         if name == "cancel_order" and not self.p.wants_cancel:
             return "Cancelling needs an explicit request from the user."
         if name in ("place_order", "preview_order"):
@@ -150,6 +158,8 @@ class Turn:
             food = self.avoided(dish.name)
             if food:
                 return f"{dish.name} has {food}, which the user asked to leave out. Blocked by Genie's guardrails."
+            if name == "add_to_cart" and self.avoids_restaurant(dish.restaurant.name):
+                return f"The user asked not to order from {dish.restaurant.name}."
             user = db.get(User, self.user["id"])
             if name == "add_to_cart" and self.c.get("max_eta"):
                 eta = eta_minutes(dish.prep_minutes, commerce.distance_km(user, db.get(Restaurant, dish.restaurant_id)))
