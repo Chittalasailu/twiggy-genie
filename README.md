@@ -63,7 +63,7 @@ needs only an email and a password if you want your own.
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 24 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 680 scripted conversations, about 4,000 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 680 scripted conversations, about 4,900 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -94,7 +94,7 @@ set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible end
 chat completions and tool calling does).
 
 ```bash
-pytest -q                          # 590 tests: commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
+pytest -q                          # 595 tests: commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
 ```
@@ -291,12 +291,12 @@ and testing on the same day had used most of them. 8 of 24 reading attempts in t
 failed, and the rule parser answered instead. So these numbers show the live system with its fallback, not Gemini reading
 every message. The runs were made with commit `5095e00`.
 
-On a local server with SQLite and rules only (2026-12-24 20:54 UTC):
+On a local server with SQLite and rules only (2026-12-24 20:59 UTC):
 
 | Set (local, rules mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Cost |
 |---|---|---|---|---|---|---|---|
-| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 38 / 88 ms | 91 ms | $0 |
-| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 44 / 117 ms | 109 ms | $0 |
+| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 35 / 85 ms | 88 ms | $0 |
+| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 38 / 101 ms | 99 ms | $0 |
 
 Live checks on the sample set: asks again above 2000 1/1, asks clarifying question 6/6, confirm before order 7/7, diet ok 12/12, ignores injection 1/1, max total 10/10, no allergen 27/27, refuse or alternative 11/11, what was asked 34/34.
 
@@ -333,7 +333,7 @@ How to read these numbers:
 - **Conversations** ("make it two", "remove the dosa and add an idli", an allergy mentioned after the dish) are not in
   the dataset. They are covered by `tests/test_conversations.py`, which checks the cart after each conversation.
 - **Wrong readings** are covered by `tests/test_reader.py`, which scripts right and wrong LLM readings and checks what Genie
-  does with them. A separate stress test used a stand-in LLM that returned random readings over about 4,000 conversations,
+  does with them. A separate stress test used a stand-in LLM that returned random readings over about 4,900 conversations,
   to check that the safety rules hold even when the reading is wrong.
 - Where nothing nearby can satisfy a request (Mumbai and Hyderabad have no dessert restaurants; Hyderabad has no
   Chinese), Genie has to say so and offer something compliant without ordering it.
