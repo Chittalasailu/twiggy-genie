@@ -204,10 +204,26 @@ function toolEl(trace, ev) {
   trace.appendChild(d);
 }
 
+/** Symbols, order ids and brackets are fine on screen and noise when read aloud. */
+function spoken(text) {
+  return text
+    .replace(/\s*\bord_[\w-]+/g, "")
+    .replace(/\*\*|[•"]|\p{Extended_Pictographic}\uFE0F?/gu, "")
+    .replace(/ × /g, " ")
+    .replace(/ \(([^)]*)\)/g, ", $1")
+    .replace(/: ₹/g, ", ₹")
+    .replace(/₹([\d,]*\d)/g, "$1 rupees")
+    .replace(/(\d)\/5\b/g, "$1 out of 5")
+    .replace(/ \+ /g, ", ")
+    .replace(/\bmin\b/g, "minutes")
+    .replace(/([^.!?:,\s])[ \t]*\n+/g, "$1. ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function speak(text) {
   if (!state.speak || !("speechSynthesis" in window)) return;
-  const clean = text.replace(/\*\*/g, "").replace(/•/g, "").replace(/₹/g, "rupees ");
-  const u = new SpeechSynthesisUtterance(clean);
+  const u = new SpeechSynthesisUtterance(spoken(text));
   u.lang = "en-IN";
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
@@ -407,23 +423,37 @@ function setupMic() {
   const rec = new Rec();
   rec.lang = "en-IN";
   rec.interimResults = true;
+  // Chrome drops a lone "yes" in its default mode. Android marks unfinished text as final in this one, so not there.
+  rec.continuous = /Chrome\//.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  let sent = false;
+  let answered = false; // a result or an error; Chrome can also stop after a short word with neither
+  let silence = 0;
+  const stopOnSilence = () => { clearTimeout(silence); silence = setTimeout(() => rec.stop(), 8000); };
+  const notHeard = () => addEl("notice warn", "I didn't catch that. Tap the mic and try again, or type it.");
   rec.onresult = (e) => {
+    if (sent) return;
+    answered = true;
+    stopOnSilence();
     const text = [...e.results].map((r) => r[0].transcript).join(" ");
     $("#input").value = text;
-    if (e.results[e.results.length - 1].isFinal) send(text);
+    if (e.results[e.results.length - 1].isFinal) { sent = true; rec.abort(); send(text); }
   };
   let live = false;
   const setLive = (on) => { live = on; btn.classList.toggle("live", on); btn.setAttribute("aria-pressed", String(on)); };
-  rec.onend = () => setLive(false);
+  rec.onend = () => { clearTimeout(silence); setLive(false); if (!answered) notHeard(); };
   rec.onerror = (e) => {
+    answered = true;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") addEl("notice warn", "Allow the microphone for this site to speak your order.");
-    else if (e.error !== "aborted" && e.error !== "no-speech") addEl("notice warn", "I couldn't hear that. Try again or type it.");
+    else if (e.error === "network") addEl("notice warn", "Speech recognition needs an internet connection. Try again or type it.");
+    else if (e.error !== "aborted") notHeard();
   };
   btn.addEventListener("click", () => {
-    if (live) { rec.stop(); return; }
+    if (live) { answered = true; rec.stop(); return; }
     if ("speechSynthesis" in window) speechSynthesis.cancel(); // don't transcribe Genie's own voice
     setLive(true);
+    answered = sent = false;
     rec.start();
+    stopOnSilence();
   });
 }
 
