@@ -169,7 +169,7 @@ _STOPWORDS = {
     "item", "items", "anything", "any", "like", "would", "love", "give", "find", "show", "need", "can", "you",
     "under", "below", "less", "than", "rs", "inr", "minutes", "mins", "min", "good", "nice", "best", "tasty",
     "restaurant", "restaurants", "place", "places", "near", "nearby", "kuch", "chahiye", "dedo", "do",
-    "that", "which", "arrive", "arrives", "arriving", "deliver", "delivered", "within", "no", "not", "without", "free", "only",
+    "that", "which", "but", "it", "should", "be", "has", "have", "arrive", "arrives", "arriving", "deliver", "delivered", "within", "no", "not", "without", "free", "only", "delivery",
 }
 
 _TAGS = [
@@ -185,26 +185,40 @@ _TAGS = [
 ]
 
 
+# Words in the query that rule a food out: "no dairy", "without dairy or peanuts", "do not include egg", "dairy and gluten
+# free", "peanut allergy". _LABELS are never asked for; "paneer" and "egg" can start a dish: "no peanuts, paneer biryani".
+_WORD = r"(?:tree[ -])?[a-z]+"
 _ALLERGEN = r"(?:tree[ -]?)?(?:" + "|".join(sorted(ALLERGEN_WORDS, key=len, reverse=True)) + r")s?"
-# "no dairy", "not too spicy", "without dairy or peanuts", "do not include egg"; "nut free", but not "free delivery"
+_LABELS = r"(?:dairy|lactose|milk|gluten|wheat|maida|soya?|(?:tree[ -]?)?nuts?|peanuts?|groundnuts?|cashews?|almonds?|shellfish)"
+_LIST_GOES_ON = rf"(?:no\s+)?(?:{_LABELS}\b(?!\s+chikki)|{_ALLERGEN}\b(?!\s+(?!(?:or|and|nor|but|please|under|below|in|for|with)\b)[a-z]))"
 _UNWANTED = re.compile(
-    r"\b(?:no|not|without|avoid|allergic to|(?:do not|don'?t) (?:include|add|want))\s+(?:(?:any|added|too|more)\s+)?"
-    rf"((?:tree[ -])?[a-z]+(?:(?:\s*,\s*|\s+(?:or|and|nor)\s+)(?:no\s+)?{_ALLERGEN}\b)*)"
-    r"|\b((?:tree[ -])?[a-z]+)[- ]free\b(?!\s+delivery)", re.I)
+    r"\b(?:no|nothing|not|without|zero|avoid|exclud(?:e|ing)|free of|allergic to|(?:do not|don'?t|doesn'?t) (?:include|add|want|have|contain))\s+"
+    r"(?:(?:be|any|added|too|very|so|more|include|includ?ing|contain(?:ing)?|with|(?:dishes|food|items|things) (?:with|containing))\s+)*"
+    rf"({_WORD}(?:\s+(?:or|nor)\s+(?:no\s+)?{_WORD}|(?:\s*,\s*|\s+and\s+){_LIST_GOES_ON})*)"
+    rf"|\b((?:{_LABELS}\s*,\s*|(?:{_LABELS}|eggs?)\s+(?:and|or)\s+)*{_WORD})[- ]free\b(?!\s+(?:delivery|of))"
+    rf"|\b((?:{_ALLERGEN}(?:\s*,\s*|\s+(?:and|or)\s+))*{_ALLERGEN})[- ](?:allerg(?:y|ies|ic)|intoleran(?:t|ce))\b", re.I)
+_NOT_SPICY = re.compile(r"\b(?:(?:less|non|nothing|never|(?:not|isn'?t|nothing)(?: (?:be|too|very|so|that|really|overly))+)[ -]+(?:spicy|hot)|mild(?:er)?)\b", re.I)
+_NO_ONION_GARLIC = re.compile(r"\b(?:no|without) onions?(?:\s*(?:,|/|&|and|or|nor)?\s*(?:no )?)garlic\b", re.I)
 
 
 def _unwanted(query: str) -> tuple[str, list[str], set[str]]:
     """"peanut free dessert" asks for a dessert, not for peanuts. Returns the query without what it rules out, the
     allergens among that, and the other words ("biryani without chicken")."""
+    query = _NO_ONION_GARLIC.sub("jain", _NOT_SPICY.sub("not spicy", query))
     allergens, others = [], set()
     for m in _UNWANTED.finditer(query):
-        for word in re.split(r"\s*,\s*|\s+(?:or|and|nor)\s+", (m.group(1) or m.group(2)).lower()):
+        for word in re.split(r"\s*,\s*|\s+(?:or|and|nor)\s+", next(g for g in m.groups() if g).lower()):
             word = word.removeprefix("no ")
             try:
                 allergens += normalize_allergens([word])
             except ValueError:
                 others |= set(_tokens(word))
     return _UNWANTED.sub(" ", query).strip(" ,.!?"), allergens, others
+
+
+_UP_TO = r"\b(?:under|below|within|less than|cheaper than|up ?to|at most|max(?:imum)?|(?:no|not) more than)\s*"
+_MAX_MINUTES = re.compile(rf"(?:{_UP_TO}|\bin )(\d{{1,3}})\s*(?:minutes?|mins?)\b", re.I)
+_MAX_PRICE = re.compile(rf"{_UP_TO}(?:₹|rs\.?|inr)?\s*(\d{{2,5}})\b(?!\s*(?:stars?|km|people|persons))", re.I)
 
 
 def _tokens(text: str) -> list[str]:
@@ -257,7 +271,15 @@ def search_restaurants(
     limit: int = 10,
 ) -> SearchOut:
     city_name = normalize_city(city) if city else user.city
-    wanted, unwanted, avoid = _unwanted(query or "")
+    asked = query or ""
+    in_words = {}  # "spicy veg under 300 in 30 minutes" without the matching arguments
+    for name, given, rx in (("max_eta_minutes", max_eta_minutes, _MAX_MINUTES), ("max_price", max_price, _MAX_PRICE)):
+        m = rx.search(asked)
+        if m and given is None and int(m.group(1)):
+            in_words[name] = int(m.group(1))
+        asked = rx.sub(" ", asked)
+    max_price, max_eta_minutes = in_words.get("max_price", max_price), in_words.get("max_eta_minutes", max_eta_minutes)
+    wanted, unwanted, avoid = _unwanted(asked)
     q_tokens = _tokens(wanted)
     if {"veg", "vegetarian"} & set(q_tokens) and "nonveg" not in q_tokens:
         veg_only = True  # "veg biryani" must never return a chicken biryani as a close match

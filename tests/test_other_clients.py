@@ -2,6 +2,7 @@
 import httpx
 import pytest
 
+from app import commerce
 from app.agent.mcp_client import McpTools
 from tests.test_mcp_and_agent import run
 
@@ -77,3 +78,34 @@ def test_other_words_the_query_rules_out(base_url, make_user):
     assert found and all(d["spice_level"] < 4 for d in found)
     assert dishes(call(base_url, token, "search_restaurants", query="biryani free delivery"))
     assert not call(base_url, token, "add_to_cart", dish_id=found[0]["id"], qty=3, quantity=1).ok
+
+
+@pytest.mark.parametrize("query, wanted, allergens, words", [
+    ("less spicy paneer", "paneer", [], {"spicy"}), ("nothing too spicy", "", [], {"spicy"}), ("mild biryani", "biryani", [], {"spicy"}),
+    ("no peanuts, paneer biryani", "paneer biryani", ["peanut"], set()), ("not spicy, egg biryani", "egg biryani", [], {"spicy"}),
+    ("without peanuts, butter chicken", "butter chicken", ["peanut"], set()), ("paneer, gluten free", "paneer", ["gluten"], set()),
+    ("dairy and gluten free dessert", "dessert", ["dairy", "gluten"], set()), ("no egg, dairy, soy", "", ["egg", "dairy", "soy"], set()),
+    ("biryani without chicken or mutton", "biryani", [], {"chicken", "mutton"}), ("dessert, no dishes with peanuts", "dessert", ["peanut"], set()),
+    ("dessert, peanut allergy", "dessert", ["peanut"], set()), ("noodles free of soy", "noodles", ["soy"], set()),
+    ("dessert not containing dairy", "dessert", ["dairy"], set()), ("not chicken but paneer", "paneer", [], {"chicken"}),
+    ("dal, no onion no garlic", "dal jain", [], set()), ("peanut chikki", "peanut chikki", [], set()), ("free delivery", "", [], set()),
+])
+def test_what_a_query_wants_and_rules_out(query, wanted, allergens, words):
+    left, found, others = commerce._unwanted(query)
+    assert (commerce._tokens(left), set(found), others) == (commerce._tokens(wanted), set(allergens), words)
+
+
+def test_limits_written_in_the_query(base_url, make_user):
+    token = make_user(diet="nonveg", city="Mumbai")["token"]
+    found = call(base_url, token, "search_restaurants", query="spicy veg under ₹300 in 40 minutes", limit=25)
+    assert dishes(found) and all(d["price"] <= 300 and d["eta_minutes"] <= 40 and d["veg_type"] == "veg" and d["spice_level"] >= 4 for d in dishes(found))
+    assert found.data["applied_filters"]["max_price"] == 300 and found.data["applied_filters"]["max_eta_minutes"] == 40
+    found = dishes(call(base_url, token, "search_restaurants", query="paneer under 100", max_price=400, limit=25))
+    assert any(d["price"] > 100 for d in found)  # the argument counts
+
+
+def test_quantity_by_other_names_and_nulls(base_url, make_user):
+    token = make_user(diet="nonveg", budget=5000)["token"]
+    dish = dishes(call(base_url, token, "search_restaurants", max_price=None, price=300))[0]["id"]
+    assert call(base_url, token, "add_to_cart", dish_id=dish, count=3).data["items"][0]["quantity"] == 3
+    assert call(base_url, token, "update_cart_item", dish_id=dish, amount=2, quantity=None).data["items"][0]["quantity"] == 2

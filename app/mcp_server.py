@@ -54,8 +54,8 @@ log = logging.getLogger("twiggy.mcp")
 ALIASES = {
     "search_restaurants": {"veg": "veg_only", "price": "max_price", "rating": "min_rating", "max_eta": "max_eta_minutes",
                            "eta": "max_eta_minutes"},
-    "add_to_cart": {"qty": "quantity"},
-    "update_cart_item": {"qty": "quantity"},
+    "add_to_cart": {"qty": "quantity", "count": "quantity", "amount": "quantity"},
+    "update_cart_item": {"qty": "quantity", "count": "quantity", "amount": "quantity"},
 }
 
 
@@ -63,7 +63,9 @@ class TwiggyMCP(FastMCP):
     async def call_tool(self, name: str, arguments: dict):
         """Every failure is a JSON body {"code", "message"}, and an unknown search filter is an error: FastMCP drops
         arguments it doesn't know, which would silently ignore the filter."""
-        for alias, real in ALIASES.get(name, {}).items():
+        aliases = ALIASES.get(name, {})
+        arguments = {k: v for k, v in arguments.items() if v is not None or k not in {*aliases, *aliases.values()}}  # null: not sent
+        for alias, real in aliases.items():
             if alias in arguments and real in arguments:
                 raise ToolError(json.dumps({"code": "INVALID_INPUT", "message": f"{alias} and {real} mean the same: send one."}))
             if alias in arguments:
