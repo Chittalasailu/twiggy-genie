@@ -22,6 +22,9 @@ const state = {
   sessionId: localStorage.getItem("twiggy_chat"),
   saved: 0, // messages the server has stored for this chat
   busy: false,
+  cartBusy: false,
+  cartClicks: new Map(), // dish id → its + and − clicks that no request has taken yet
+  cart: null,
   speak: false,
   orderStream: null,
   chatStream: null,
@@ -33,11 +36,12 @@ async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   const owner = state.token;
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(path, { ...opts, headers }).catch(() => { throw new Error(UNREACHABLE); });
-  const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+  const res = await fetch(path, { ...opts, headers }).catch(() => null);
+  const body = res?.headers.get("content-type")?.includes("json") ? await res.json() : null;
+  if (owner === state.token && owner && res?.status === 401) sessionEnded(); // clears state.token
   if (owner !== state.token) return new Promise(() => {}); // it was for a user who has logged out: show it to nobody
+  if (!res) throw new Error(UNREACHABLE);
   if (!res.ok) {
-    if (res.status === 401 && state.token) sessionEnded();
     throw Object.assign(new Error(body?.message || `Request failed (${res.status})`), { status: res.status });
   }
   return body;
@@ -108,7 +112,7 @@ async function showApp() {
   try {
     state.profile = await api("/api/me");
   } catch (err) {
-    if (err.status === 401 || !state.token) return showAuth();
+    if (!state.token) return;
     $("#offline").hidden = false;
     setTimeout(showApp, 3000); // the server is restarting; the login is still good
     return;
@@ -153,6 +157,8 @@ function logout() {
   state.saved = 0;
   // A request cut off by this logout never settles, so its own cleanup won't run.
   state.cartBusy = $("#btnCancelOrder").disabled = false;
+  state.cartClicks.clear();
+  state.cart = null;
   // The next person to log in on this device must not see this user's order, cart, token or form values.
   if (state.orderStream) state.orderStream.abort();
   state.orderStream = null;
@@ -178,13 +184,19 @@ function sessionEnded() {
 }
 
 // ------------------------------------------------------------------ chat rendering
-function addEl(cls, html) {
+function nearBottom() {
+  const box = $("#messages");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+}
+
+function addEl(cls, html, scroll = true) {
   const el = document.createElement("div");
   el.className = cls;
   el.innerHTML = html;
   const box = $("#messages");
   box.appendChild(el);
-  box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); // not scrollIntoView, which also moves the page
+  // Not scrollIntoView, which also moves the page. Smooth scrolling stands still in a background tab.
+  if (scroll) box.scrollTo({ top: box.scrollHeight, behavior: document.hidden ? "instant" : "smooth" });
   return el;
 }
 
@@ -317,7 +329,7 @@ async function send(text) {
           break;
         case "text": {
           const box = $("#messages");
-          const follow = !bubble || box.scrollHeight - box.scrollTop - box.clientHeight < 40; // not if the user scrolled up
+          const follow = !bubble || nearBottom(); // not if the user scrolled up
           if (!bubble) bubble = addEl("msg bot cursor", "");
           reply += ev.delta;
           bubble.innerHTML = md(reply);
@@ -369,13 +381,13 @@ const isSaved = (h, sent) => h.messages.filter((m) => m.role === "user").pop()?.
 // The page was reloaded during a reply. The server finishes that turn before saving it, so wait for it to appear.
 async function restoreCutOff(sent) {
   const owner = state.token;
-  addUser(sent.text);
+  const question = addUser(sent.text);
   const waiting = addEl("trace", "");
   let reply = "";
   for (let i = 0; state.sessionId && !reply && i < 15; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const h = await api(`/api/chat/${state.sessionId}`).catch(() => null);
-    if (owner !== state.token || waiting !== $("#messages").lastElementChild) { // logged out, or a new message was sent
+    if (owner !== state.token || question !== [...document.querySelectorAll("#messages .msg.user")].pop()) { // logged out, or a new message was sent
       waiting.remove();
       return;
     }
@@ -429,6 +441,23 @@ async function refreshCart() {
   } catch { /* ignore */ }
 }
 
+async function sendCartClicks() {
+  if (state.cartBusy) return; // the loop below also reaches clicks added while it runs
+  state.cartBusy = true;
+  for (const [dish, steps] of state.cartClicks) {
+    try {
+      // A friend may have changed the cart, so count from the server's quantity.
+      const cart = await api("/api/cart").finally(() => state.cartClicks.delete(dish));
+      const line = cart.items.find((i) => i.dish_id === dish);
+      const quantity = steps.reduce((n, step) => Math.max(0, n + step), line?.quantity || 0);
+      if (line) cartChanged(await api(`/api/cart/items/${dish}`, { method: "PUT", body: JSON.stringify({ quantity }) }));
+      else if (quantity) cartChanged(await api("/api/cart/items", { method: "POST", body: JSON.stringify({ dish_id: dish, quantity }) }));
+      else renderCart(cart);
+    } catch (err) { addEl("notice warn", esc(err.message)); }
+  }
+  state.cartBusy = false;
+}
+
 function cartChanged(cart) {
   cartChanges++;
   retirePreviews();
@@ -437,6 +466,11 @@ function cartChanged(cart) {
 
 let shownCart = "";
 function renderCart(cart) {
+  state.cart = cart;
+  if ($("#cartBody button:active")) { // replacing a button between press and release loses the click
+    setTimeout(() => { if (state.cart === cart) renderCart(cart); }, 50);
+    return;
+  }
   const key = JSON.stringify(cart);
   if (key === shownCart && $("#cartBody").children.length) return; // the poll must not steal keyboard focus
   shownCart = key;
@@ -498,7 +532,7 @@ async function watchOrder(orderId) {
       for await (const o of sse(res)) {
         renderOrder(o);
         if (last && o.status !== last) {
-          addEl("notice", `📦 Order ${esc(o.order_id)}: ${statusLabel(o.status)}${o.minutes_remaining ? ` · ~${o.minutes_remaining} min` : ""}`);
+          addEl("notice", `📦 Order ${esc(o.order_id)}: ${statusLabel(o.status)}${o.minutes_remaining ? ` · ~${o.minutes_remaining} min` : ""}`, nearBottom());
         }
         last = o.status;
       }
@@ -592,7 +626,7 @@ function wire() {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("#input").value); }
   });
   $("#input").addEventListener("input", (e) => { $("#limitNote").hidden = e.target.value.length < e.target.maxLength; });
-  document.addEventListener("click", async (e) => {
+  document.addEventListener("click", (e) => {
     const say = e.target.closest("[data-say]");
     if (say) { send(say.dataset.say); return; }
     if (e.target.closest("[data-change]")) {
@@ -601,15 +635,11 @@ function wire() {
       return;
     }
     const q = e.target.closest("[data-qty]");
-    if (q && !state.cartBusy) {
-      state.cartBusy = true; // a second fast click would send the same quantity again
-      try {
-        const line = (await api("/api/cart")).items.find((i) => i.dish_id === q.dataset.qty); // a friend may have added one
-        const quantity = Math.max(0, (line?.quantity || 0) + Number(q.dataset.step));
-        cartChanged(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity }) }));
-      }
-      catch (err) { addEl("notice warn", esc(err.message)); }
-      finally { state.cartBusy = false; }
+    if (q) {
+      const { qty: dish, step } = q.dataset;
+      if (!state.cartClicks.has(dish)) state.cartClicks.set(dish, []);
+      state.cartClicks.get(dish).push(Number(step));
+      sendCartClicks();
     }
     if (e.target.matches("[data-close]")) e.target.closest("dialog").close();
   });
