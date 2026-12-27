@@ -264,8 +264,11 @@ async def offer_instead(turn: Turn, why: str) -> None:
     turn.offer((best, qty))
     limit = f" under ₹{turn.c['max_total']}" if turn.c.get("max_total") else ""
     count = f"{qty} × " if qty > 1 else ""
+    cart = turn.cart_now()
+    replaces = (f" It would replace {item_list(cart['items'])}, because {NEW_CART}."
+                if cart["items"] and cart["restaurant_id"] != best["_r_id"] else "")
     await turn.say(f"{why} A safe pick{limit}: {count}**{best['name']}** from {best['_r_name']}, "
-                   f"₹{best['price'] * qty}, about {best['eta_minutes']} min. Should I add it?".strip())
+                   f"₹{best['price'] * qty}, about {best['eta_minutes']} min.{replaces} Should I add it?".strip())
 
 
 def missing_nearby(turn: Turn) -> bool:
@@ -316,7 +319,7 @@ async def reorder(turn: Turn) -> None:
     """"My usual" (the dish ordered most) or "repeat my last order" (all of it)."""
     p = turn.p
     res = await turn.call("list_orders", {"limit": 20})
-    orders = [o for o in res.data["orders"] if o["status"] != "CANCELLED"] if res.ok else []
+    orders = [o for o in res.data["orders"] if p.wants_last_order or o["status"] != "CANCELLED"] if res.ok else []
     if p.restaurant_query:
         orders = [o for o in orders if words(p.restaurant_query) <= words(o["restaurant_name"])]
     if not orders:
@@ -841,13 +844,15 @@ async def browse(turn: Turn) -> None:
     else:
         args = search_args(turn, 1)
         picky = turn.c["avoid"] or turn.c["avoid_always"]  # the search doesn't know these: ask for more, then sort them out here
-        dishes, exact = await search(turn, {**args, "sort_by": args["sort_by"] or ("rating" if p.recommend else None),
-                                            "limit": 15 if picky else 5})
-        dishes = [d for d in dishes if allowed(turn, d)] if exact else []
+        dishes = []
+        for query in [i.dish for i in p.items] or [args["query"]]:  # "price of masala dosa and idli"
+            found, exact = await search(turn, {**args, "query": query, "limit": 15 if picky else 5,
+                                               "sort_by": args["sort_by"] or ("rating" if p.recommend else None)})
+            dishes += [{**d, "_asked": query} for d in found if allowed(turn, d)] if exact else []
         title = f"Near you in {turn.user['city']}"
     best: dict[str, dict] = {}
     for d in dishes if p.restaurant_query or p.wants_menu else sorted(dishes, key=lambda d: -score(turn, d)):
-        best.setdefault(base_name(d["name"]) if p.restaurant_query or p.wants_menu else d["_r_id"], d)
+        best.setdefault(base_name(d["name"]) if p.restaurant_query or p.wants_menu else (d["_r_id"], d["_asked"]), d)
     shown = list(best.values())[:6]
     if not shown:
         await turn.say(f"No, I couldn't find {p.dish_query or 'anything that fits'} near you in {turn.user['city']}.")

@@ -493,3 +493,109 @@ def test_an_order_named_by_its_id(base_url, make_user, monkeypatch):
     outs, _, _ = chat(base_url, token, ["idli", "yes", f"where is order {first}?", f"cancel {first}"])
     assert first in outs[2]["reply"] and first in outs[3]["reply"]
     assert {o.id: o.status for o in orders_of(uid)}[first] == "CANCELLED" and sum(o.status == "CANCELLED" for o in orders_of(uid)) == 1
+
+
+# ---- found by a second round of conversations written to break the chat; most use the rule parser alone
+
+@pytest.mark.parametrize("message, form", [
+    ("lemon rice, my wife has no allergies but i do", None), ("don't ignore my allergy, south indian please", None),
+    ("don't ignore my allergy mate, southern grub", {"intent": "order", "cuisine": "South Indian", "allergy_food_unknown": True}),
+    ("मुझे एलर्जी है", None)])
+def test_an_allergy_that_was_not_dismissed_is_asked_about(talks, message, form):
+    outs, cart, _ = talks((message, form))
+    assert "Which food is the allergy to" in outs[0]["reply"] and not cart
+
+
+@pytest.mark.parametrize("message", ["lemon rice, not allergic to milk but peanuts", "lemon rice, I don't have a milk allergy, just peanuts",
+                                     "lemon rice, not allergic to milk but to peanuts"])
+def test_not_this_allergy_but_that_one(message):
+    assert parse(message).allergens == ["peanut"]
+
+
+@pytest.mark.parametrize("dish, message", [("masala dosa", "add a masala chai"), ("masala dosa", "2 chicken momos"), ("medu vada", "add a paneer burger")])
+def test_a_food_nobody_sells_adds_nothing(base_url, make_user, dish, message):
+    outs, cart, _ = talk(base_url, make_user, [dish, message])
+    assert {name.lower(): n for name, n in cart.items()} == {dish: 1}
+
+
+def test_a_false_order_claim_after_a_real_order(base_url, make_user, monkeypatch):
+    async def liar(messages, tools, on_text, prefer=None, seconds=None, tool_choice="auto"):
+        if "blorp" not in messages[-1]["content"]:
+            raise LlmError("down")
+        await on_text("I've ordered 2 idlis for you!")
+        return LlmReply(content="I've ordered 2 idlis for you!", model="scripted")
+    monkeypatch.setattr(genie, "llm_enabled", lambda: True)
+    monkeypatch.setattr("app.config.LLM_READS_MESSAGES", False)
+    monkeypatch.setattr(genie, "stream_chat", liar)
+    outs, _, orders = talk(base_url, make_user, ["masala dosa", "yes", "idli", "blorp"])
+    assert "no new order is placed yet" in outs[3]["reply"] and len(orders) == 1
+
+
+def test_an_offer_that_replaces_the_cart_says_so_first(base_url, make_user):
+    outs, _, _ = talk(base_url, make_user, ["butter chicken", "add a pizza"])
+    assert "It would replace 1 × Butter Chicken" in outs[1]["reply"]
+
+
+def test_no_allergy_keeps_what_the_llm_understood(talks):
+    triple = {"intent": "change", "quantity_changes": [{"set_to": 3}], "allergy_food_unknown": True}
+    assert talks(("masala dosa", None), ("triple that mate, and I have allergies", triple), ("no allergy", None))[1] == {"Masala Dosa": 3}
+
+
+def test_a_change_inside_a_yes_or_an_addition_counts(talks):
+    start = [("masala dosa", None), ("add a medu vada", None)]
+    assert talks(*start, ("aye go on but drop the vada mate", {"intent": "accept", "remove": ["vada"]}))[1] == {"Masala Dosa": 1}
+    form = {"intent": "add", "quantity_changes": [{"dish": "dosa", "set_to": 3}], "dishes": [{"dish": "idli", "quantity": 2}]}
+    assert talks(("masala dosa", None), ("three dosas and chuck in 2 idli mate", form))[1] == {"Masala Dosa": 3, "Idli Sambar": 2}
+
+
+def test_another_restaurant_keeps_the_quantity(talks):
+    form = {"intent": "order", "dishes": [{"dish": "masala dosa"}], "other_restaurant": True}
+    outs, cart, _ = talks(("3 masala dosa", None), ("same dosas from a different joint mate", form))
+    assert list(cart.values()) == [3] and "from **Sweet Corner 85**" not in outs[1]["reply"]
+
+
+@pytest.mark.parametrize("message, form", [("the cheapest one", None), ("cheapest one for me mate", {"intent": "pick", "cheapest": True}),
+                                           ("whichever one is mild mate", {"intent": "pick", "spice": "mild"})])
+def test_a_pick_without_a_list_asks(talks, message, form):
+    outs, cart, _ = talks((message, form), ("hmm", None))
+    assert not cart and outs[0]["outcome"] == "clarify"
+
+
+def test_rules_pick_from_the_list(base_url, make_user):
+    for message in ("the spicy one", "I'll take the veg one", "the cheapest one"):
+        outs, cart, _ = talk(base_url, make_user, ["show me south indian dishes", message])
+        assert all(name in outs[0]["reply"] for name in cart) and (cart or "Which one should I add" in outs[1]["reply"])
+    assert talk(base_url, make_user, ["masala dosa price", "add 2 of them"])[1] == {"Masala Dosa": 2}
+
+
+def test_rules_keep_a_limit_for_the_chat(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "I can't eat spicy", "add mysore masala dosa"])
+    assert cart == {"Masala Dosa": 1} and "Noted" in outs[1]["reply"]
+    outs, _, _ = talk(base_url, make_user, ["my budget is 200 from now on"])
+    assert "restaurant called" not in outs[0]["reply"] and "Noted" in outs[0]["reply"]
+
+
+def test_more_plain_requests(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["masala dosa", "yes", "cancel my order", "same again"])
+    assert cart == {"Masala Dosa": 1}
+    outs, _, _ = talk(base_url, make_user, ["what is the price of masala dosa and idli"])
+    assert "Masala Dosa" in outs[0]["reply"] and "Idli" in outs[0]["reply"]
+    assert talk(base_url, make_user, ["2 masala dosa", "ek kam kar do"])[1] == {"Masala Dosa": 1}
+    assert len(talk(base_url, make_user, ["masala dosa", "bas itna hi, order kar do"])[2]) == 1
+    assert not parse("bas").affirm and not parse("bas ek dosa").affirm and parse("order masala dosa at any cost").has_request
+
+
+def test_the_answer_to_the_allergy_question_counts_even_if_misread(talks):
+    asked = ("I'm allergic btw", {"intent": "limits_only", "allergy_food_unknown": True})
+    _, cart, _ = talks(asked, ("gluten", {"intent": "other", "avoid": ["paneer"]}), ("chole bhature", None), city="Pune", budget=5000)
+    assert "Chole" not in " ".join(cart)
+
+
+def test_vegan_is_no_answer_to_the_allergy_question(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["I am allergic btw", "I am vegan", "gluten", "chole bhature"], city="Pune", budget=5000)
+    assert "Which food" in outs[1]["reply"] and not cart
+
+
+def test_a_diet_said_instead_of_the_allergy_cleans_the_cart(base_url, make_user):
+    outs, cart, _ = talk(base_url, make_user, ["dabeli", "I have an allergy", "I am jain"], city="Mumbai")
+    assert not cart and "allergy" in outs[2]["reply"]

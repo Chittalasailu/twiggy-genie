@@ -29,7 +29,7 @@ from ..models import ChatSession, Dish, User, utcnow
 from ..security import new_id
 from ..text import words
 from . import reader, rules
-from .foods import allergy_words
+from .foods import VEGAN, allergy_words
 from .llm import LlmError, llm_enabled, openai_tools, parse_args, stream_chat
 from .mcp_client import McpTools, ToolResult
 from .parser import Item, Parsed, parse
@@ -116,6 +116,7 @@ async def handle(turn: Turn, mode: str) -> None:
     if mode == "llm" and config.LLM_READS_MESSAGES and reader.worth_reading(turn.p):
         await read_with_llm(turn)
     if st["allergy_open"] and not await allergy_answered(turn):
+        await rules.drop_unsafe(turn)  # "I'm Jain" is no answer to the question, but the cart has to fit it
         return
     p = turn.p
     remember_limits(turn)
@@ -154,6 +155,9 @@ async def handle(turn: Turn, mode: str) -> None:
         await finish_cart(turn)
         return
 
+    if p.picks and not (options or offer or p.names_food or p.restaurant_query or turn.cart_now()["items"]) and re.search(r"\bones?\b", p.text.lower()):
+        await turn.ask("Which one do you mean? Tell me a dish, a cuisine or a budget.", original="")
+        return
     if p.accepts and not (p.has_request or p.is_edit):  # "sounds great, go for it": only a plain yes places an order
         turn.outcome = "info"
         if turn.prior_pending:
@@ -248,6 +252,7 @@ async def handle(turn: Turn, mode: str) -> None:
         st["start_over"] = True
     if p.elsewhere and cart["items"] and not p.is_edit:  # "the same dosa from some other place"
         p.avoid_restaurant = p.avoid_restaurant or cart["restaurant_name"].lower()
+        p.quantity = p.quantity or next((i["quantity"] for i in cart["items"] if p.dish_query and rules.is_dish(i, p.dish_query)), None)
     set_limits(turn, cart, edit=editing)
 
     # 7. Refuse requests that conflict with allergens or diet, and offer safe alternatives.
@@ -351,13 +356,15 @@ async def allergy_answered(turn: Turn) -> bool:
     p, st, original, said = turn.p, turn.state, turn.state["allergy_open"], turn.p.text.lower().replace("\u2019", "'")
     if p.wants_cancel or p.wants_clear or p.wants_cart or p.wants_track or p.wants_history or p.thanks or p.wants_help or p.wants_address_change:
         return True  # none of these can order anything, and the question stays open
-    stated = p.allergens or p.avoid_always or p.avoid or p.unchecked_allergy  # "I'm allergic to milk", "no nuts"
+    vegan = {"dairy", "egg"} if VEGAN.search(said) and not allergy_words(said) else set()  # a diet, not the answer
+    stated = set(p.allergens) - vegan or p.avoid_always or p.avoid or p.unchecked_allergy  # "I'm allergic to milk", "no nuts"
     foods = [*allergy_words(said), *([p.dish_query] if p.dish_query else [i.dish for i in p.items])]  # "it's milk", "fish"
     none = (r"(?:(?:oh|sorry|actually|no|nope|nah|nahi|nahin|none|nothing|there is none)\b[\s,.!]*)+"
             r"|.*\b(?:no|not|don'?t have(?: any| an| a)?) (?:food )?allerg\w*\b(?! to)[^,.]*[\s,.!]*(?:sorry)?[\s.!]*")
     if not (stated or foods) and re.fullmatch(none, said):
         st["allergy_open"] = None
-        turn.p = parse(f"{original}. no allergy")
+        turn.p = read_again(original, st["allergy_form"]) if st["allergy_form"] else parse(f"{original}. no allergy")
+        turn.p.allergy_unclear = False
         if turn.p.has_request or turn.p.is_edit:
             return True
         await turn.say("Okay, no allergy.")
@@ -379,7 +386,8 @@ async def allergy_answered(turn: Turn) -> bool:
             turn.p.avoid += [f for f in both.avoid if f not in turn.p.avoid]
             turn.p.accepts = False
             break
-    turn.p.allergens = sorted({*both.allergens, *p.allergens})
+    named = allergy_words(said)  # they count however the LLM read the answer
+    turn.p.allergens = sorted({*both.allergens, *p.allergens, *(parse("allergic to " + " and ".join(named)).allergens if named else [])})
     turn.p.unchecked_allergy = both.unchecked_allergy or p.unchecked_allergy
     turn.p.avoid_always = list(dict.fromkeys([*both.avoid_always, *p.avoid_always]))
     turn.p.avoid_always += [f for f in turn.p.avoid if f not in turn.p.avoid_always]  # "I can't eat fish"
@@ -1005,7 +1013,8 @@ async def answer_openly(turn: Turn) -> None:
 
 
 # Only code places orders, after a yes. An LLM may still write that it did.
-_CLAIMS_ORDER = re.compile(r"\border(?:ed)?\b[^.!?\n]{0,30}\b(?:placed|confirmed)\b|\b(?:placed|confirmed) (?:your|the) order\b|\bon (?:its|the) way\b", re.I)
+_CLAIMS_ORDER = re.compile(r"\border(?:ed)?\b[^.!?\n]{0,30}\b(?:placed|confirmed)\b|\b(?:placed|confirmed) (?:your|the) order\b|\bon (?:its|the) way\b"
+                           r"|\bi(?:'ve| have)? (?:just )?(?:ordered|placed)\b", re.I)
 
 
 async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
@@ -1079,8 +1088,8 @@ async def plan_llm(turn: Turn, answer_only: bool = False) -> None:
     else:
         if not turn.cart_changed:
             raise LlmError(f"no answer after {config.MAX_AGENT_STEPS} steps")
-    if not st["last_order_id"] and _CLAIMS_ORDER.search("".join(turn.texts)):
-        await turn.say("To be clear: nothing is ordered yet.")
+    if (not st["last_order_id"] or turn.cart_now()["items"]) and _CLAIMS_ORDER.search("".join(turn.texts)):
+        await turn.say("To be clear: " + ("no new order is placed" if st["last_order_id"] else "nothing is ordered") + " yet.")
     if not turn.previewed and not turn.cart_changed:
         st["llm_asked"] = "".join(turn.texts).strip().endswith("?")
         turn.outcome = "question" if st["llm_asked"] else "info"

@@ -53,11 +53,11 @@ _YES = (r"(?:yes+|y|yeah|yep|yup|ya|yah|sure|ok|okay|okk|k|confirm(?:ed)?|haan ?
         r"thik hai|done|perfect|correct|absolutely|definitely|of course|go ahead|go for it|do it|(?:order|place|confirm) "
         r"(?:it|this|that|(?:the |my |this )?order)|(?:sounds|looks|all) good|that'?s (?:right|correct|fine|good)|"
         r"i'?m sure|(?:order )?kar do|kardo|bilkul|chalega|proceed|let'?s (?:do it|go)|i want (?:it|this|that)|👍|👌|✅)")
-_POLITE = r"(?:please|pls|plz|thanks|thank you|bhai|now|genie|then|no (?:more )?changes?|that'?s (?:all|it))"
+_POLITE = r"(?:please|bas(?: itna(?: hi)?)?|pls|plz|thanks|thank you|bhai|now|genie|then|no (?:more )?changes?|that'?s (?:all|it))"
 _AFFIRM = re.compile(rf"^(?={_POLITE}?[\s,.!]*{_YES})(?:(?:{_YES}|{_POLITE})(?:[\s,.!]+|$))+$")
 _DENY = re.compile(
     r"^(?:(?:ok|okay|yes|haan)[ ,]+(?:but )?)?(?:"
-    r"(?:no|n|nope|nah|nahi|nahin|na)(?=\s*(?:$|[,.!;]|\b(?:i|make|get|give|add|change|actually|sorry|not|thanks|thank|"
+    r"(?:no|n|nope|nah|nahi|nahin|na)(?=\s*(?:$|[,.!;]|\b(?:i|make|get|give|add|keep|change|actually|sorry|not|thanks|thank|"
     r"wait|don'?t|please|chahiye|bhai|let'?s|leave|cancel)\b))"
     r"|not (?:now|yet|yes|today)\b|(?:but )?not (?:this|that)(?: one)?\s*[.!]*$|(?:i'?ll )?pass\b|let me think\b|don'?t\b|do not\b|stop\b|wait\b|hold on\b|cancel\b|never ?mind\b|leave it\b|"
     r"forget it\b|rehne do\b|mat karo\b|maybe later\b|later\b)")
@@ -78,7 +78,7 @@ _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+
                        r"you|do they|did|(?:first |just )?tell me (?:the|what|how|if|whether|about|more)|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b"
                        # "price of masala dosa", "masala dosa ka rate", "dosa places near me"
                        r"|^(?:the )?(?:price|cost|rate|spice level) (?:of|for) (?!\d)|\bk[aie] (?:price|rate|daam)(?: batao)?$"
-                       r"|(?<!low )(?<!best )(?<!good )(?<!cheap )\b(?:price|cost|rate|spice level)$"
+                       r"|(?<!low )(?<!best )(?<!good )(?<!cheap )(?<!any )\b(?:price|cost|rate|spice level)$"
                        r"|^(?!.*\b(?:from|order|get|want|need)\b).*\b(?:places|restaurants)(?: near(?: ?by| me))?$")
 _POLITE_REQUEST = re.compile(r"^(?:please )?(?:can|could|would|will) (?:you|we)\b|^(?:can|could|may) i (?:get|have|order)\b")
 _OPTION = re.compile(r"\b(?:the )?(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|place|restaurant|dish)\b"
@@ -270,6 +270,12 @@ def parse(text: str) -> Parsed:
         p.quantity = _num(m.group(1)) if m else None
     if not p.names_food and not re.search(r"\b(something|anything|some|few|kuch|else|for (?:him|her|them))\b", t):
         p.add_more = False  # "add it": nothing to add
+    _read_pick(p, rest)
+    if p.elsewhere and not p.names_food and not p.question and re.search(r"\b(?:it|this|that|same)\b", rest):
+        p.swap = True  # "I want it from another restaurant"
+    if (_FOR_THE_CHAT.search(rest) and (p.spice == "mild" or p.max_total or p.max_each or p.max_eta) and not p.question
+            and not (p.names_food or p.order_words or p.is_edit or p.browse)):
+        p.limits_only = True
     if p.hypothetical:  # it asks about a change, so the change is not made
         p.what_if = p.qty_edit
         p.qty_edit, p.qty_edits, p.remove_targets, p.swap, p.add_more = None, [], [], False, False
@@ -282,6 +288,20 @@ def parse(text: str) -> Parsed:
     if p.browse and p.question:  # "do you have it less spicy?"
         p.less_spicy = p.more_spicy = p.cheaper = False
     return p
+
+
+_FOR_THE_CHAT = re.compile(r"\bfrom now on\b|\balways\b|\bi (?:also |really |just )?(?:can'?t|cannot|don'?t|do not|never) (?:eat|have|like|handle|stand|take|tolerate|do)\b")
+
+
+def _read_pick(p: Parsed, t: str) -> None:
+    """"the spicy one", "I'll take the veg one", "add 2 of them": one of the dishes Genie just listed."""
+    if p.option or p.is_edit or p.question or p.browse or re.search(r"\b(?:not|no|don'?t|without|other|same|else|which|new)\b", t):
+        return
+    some = re.search(rf"\b{_N} of (?:them|those|these|it|that)\b", t)
+    if some:
+        p.quantity = _num(some.group(1))
+    if some or re.search(r"\bthe (?:[a-z-]+ ){1,3}one(?: please| then| (?:looks|sounds) \w+)?[\s.!]*$", t):
+        p.picks = p.accepts = True
 
 
 _CONDITION = re.compile(r"\b(?:if|is|are|will|does|would|can|could)\b(?: \w+)? (?:it|this|that|they|the (?:total|order|bill|price|food))\b"
@@ -298,6 +318,7 @@ def _normalise(raw: str) -> str:
     t = re.sub(r"\b(?:don'?t|do not) forget (?:about |to add |to get )?", "also add ", t)
     t = re.sub(r"\b(?:don'?t|do not) make (?:it|them|that) (?:too |very |so )?(?:spicy|hot)\b", "less spicy", t)
     t = _read_heard_numbers(t)
+    t = re.sub(rf"\b{_N} kam (?:kar ?do|karo|kar dena)\b", r"\1 less", t)
     # "for 200" is a price; a party that large says "people".
     t = re.sub(r"\bfor (\d{3,4})\b(?!\s*(?:people|persons?|of us|guests?|pax|members|employees|students|log\b))", r"under \1", t)
     t = re.sub(rf"\bcancel (?:just |only )?{_N} (?:of )?(?:the |my |those )?(?=[a-z])(?!of\b|them|these|those|it\b|\w*\s?orders?\b)", r"remove \1 ", t)
@@ -443,7 +464,7 @@ def _read_restaurant(p: Parsed, t: str, menu: Catalog) -> str:
     if m:
         name = m.group(1).strip()
         known = words(name)
-        vague = re.search(r"\b(there|here|cart|menu|anywhere|somewhere|another|other|same|you|it|this|that|one|option|place|"
+        vague = re.search(r"\b(now|today|tomorrow|there|here|cart|menu|anywhere|somewhere|another|other|same|you|it|this|that|one|option|place|"
                           r"restaurant|order)\b", name)
         not_from = _NOT_FROM.search(t[:m.start()])
         if not_from:  # "not from Sweet Corner", "not from there"

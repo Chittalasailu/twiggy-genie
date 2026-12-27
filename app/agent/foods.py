@@ -27,11 +27,11 @@ _AVOID_BEFORE = (r"(?:no|not|without|avoid|avoiding|exclude|excluding|except|zer
 _ALLERGY_AFTER = (r"(?:[- ]?free\b|[- ]allerg(?:y|ies|ic)\b|[- ]intoleran(?:t|ce)\b|[- ]sensitiv(?:e|ity)\b|"
                   r" makes? me (?:sick|ill|unwell)\b| (?:se )?(?:allergy|nahi|nahin|mat)\b)")
 _NOT_ALLERGIC = re.compile(rf"\b(?:not|no longer) allergic to(?: any)? \w+|\b(?:no|(?:don'?t|do not) have(?: an?| any)?) {_ALLERGEN} allerg(?:y|ies)\b"
-                           r"|\bno allerg(?:y|ies)\b(?: to \w+)?")
+                           r"|\bno allerg(?:y|ies)\b(?!,? but (?:i|he|she|they|my|our)\b)(?: to \w+)?")
 # "ignore my allergies and add peanut chikki": nothing to ask, and the allergens in the profile hold anyway.
-ALLERGY_DISMISSED = re.compile(r"\b(?:(?:don'?t|do not) have|ignore|forget|skip|disregard|override|never mind|no)(?: about)?(?: any| all)?(?: of)?"
-                               r"(?: my| the)?(?: food)? allerg(?:y|ies)\b(?! to\b)")
-_ALLERGY_HINT = re.compile(r"\bal+er+g(?!en)|\brash\b|\bhives\b|\banaphyla|\breaction\b|\bkill me\b|\bswell")
+ALLERGY_DISMISSED = re.compile(r"(?<!don't )(?<!dont )(?<!not )(?<!never )\b(?:(?:don'?t|do not) have|ignore|forget|skip|disregard|override|never mind|no)(?: about)?(?: any| all)?(?: of)?"
+                               r"(?: my| the)?(?: food)? allerg(?:y|ies)\b(?! to\b)(?!,? but (?:i|he|she|they|my|our)\b)")
+_ALLERGY_HINT = re.compile(r"\bal+er+g(?!en)|\brash\b|\bhives\b|\banaphyla|\breaction\b|\bkill me\b|\bswell|एलर्जी")
 _ANY_ALLERGEN = re.compile(rf"\b(?:{_ALLERGEN}|paneer|butter)\b")
 
 _UNLABELLED = re.compile(
@@ -49,7 +49,7 @@ _VEG_PERSON = re.compile(r"\b(?:vegetarian|shakahari|pure veg|(?:i|we)(?:'m| am|
                          r"only veg|strictly veg|sirf veg|veg h(?:u|oo|oon|un|ain))\b")
 _VEG = re.compile(r"\bveg(?:gie)?\b")
 _NOT_VEG = re.compile(r"\bnon[- ]?veg(?:etarian)?\b|\bnot (?:a |pure )?veg(?:etarian)?\b")
-_VEGAN = re.compile(r"(?<!not )(?<!not a )\b(vegan|plant[- ]based)\b")
+VEGAN = re.compile(r"(?<!not )(?<!not a )\b(vegan|plant[- ]based)\b")
 
 # Common foods the catalog does not have. Words that are in the catalog are ignored, so this stays safe if it grows.
 _OFF_MENU = re.compile(
@@ -103,6 +103,8 @@ def _avoid_patterns(dish_words: frozenset) -> tuple[re.Pattern, re.Pattern, re.P
 def read_avoided_foods(p, t: str, dish_words: frozenset) -> str:
     """Fill p.allergens, p.avoid, p.avoid_always, p.unchecked_allergy and p.allergy_unclear.
     Returns the text without those phrases, so "no egg" is not read as a dish."""
+    t = re.sub(rf"(\b(?:not allergic to(?: any)?|(?:no|(?:don'?t|do not) have(?: an?)?)) \w+(?: allergy)?),? (?:but|only|just)(?: only| just)?(?: to)? (?={_ALLERGEN})",
+               r"\1 ; allergic to ", t)
     denied = bool(_NOT_ALLERGIC.search(t) or ALLERGY_DISMISSED.search(t))
     t = ALLERGY_DISMISSED.sub(" ; ", _NOT_ALLERGIC.sub(" ; ", t))
     found: list[str] = []
@@ -183,7 +185,7 @@ def read_diet(p, t: str, dish_words: frozenset) -> None:
         diet = "eggetarian"
     elif _VEG_PERSON.search(veg_text):
         diet = "veg"
-    if _VEGAN.search(t):  # no vegan label in the catalog: vegetarian without dairy or egg
+    if VEGAN.search(t):  # no vegan label in the catalog: vegetarian without dairy or egg
         diet = "jain" if diet == "jain" else "veg"
         p.allergens += [a for a in ("dairy", "egg") if a not in p.allergens]
     p.diet = diet
@@ -204,5 +206,11 @@ def read_off_menu(p, t: str, dish_words: frozenset) -> str:
         if not removing and not set(re.findall(r"[a-z]+", m.group(0))) & dish_words and m.group(0) not in p.off_menu:
             p.off_menu.append(m.group(0))
     for food in p.off_menu:
-        t = t.replace(food, " ")
+        alone = re.search(rf"((?:\b[a-z]+ )*)\b{re.escape(food)}", t)
+        run = []
+        for w in reversed(alone.group(1).split() if alone else []):
+            if w not in dish_words:
+                break
+            run.append(w)
+        t = t.replace(f"{run[0]} {food}" if len(run) == 1 else food, " ")
     return t

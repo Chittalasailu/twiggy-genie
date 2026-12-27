@@ -159,6 +159,8 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     plain_request = rules.has_request and not (rules.asks or rules.browse or rules.is_edit or _ASKING.search(rules.text.lower()))
     if (intent == "limits_only" and rules.order_words and rules.has_request and not _ABOUT_ME.search(rules.text.lower())) or (intent in ("ask", "browse") and plain_request):
         intent = "order"  # "jain food, gluten free" and "a dessert under 150" ask for food, not for information
+    if intent in ("accept", "add") and (form.get("remove") or form.get("quantity_changes")):
+        intent = "change"
     asking = intent in ("ask", "browse")
     if (rules.hypothetical or rules.asks_cancel) and not asking:
         raise LlmError(f"read as {intent}, but it is a question")
@@ -273,7 +275,7 @@ def _read_limits(p: Parsed, form: dict, rules: Parsed, asking: bool) -> None:
     diets = [d for q in [*unwanted, *dish] for d in (q.diet, q.request_diet) if d] + (["jain"] if rules.no_onion_garlic else [])
     p.request_diet = stricter(*diets) if diets else None
     known = p.allergens or p.avoid_always or p.unchecked_allergy
-    guessed = rules.allergy_unclear and not any(words(str(f)) & words(rules.text) for f in allergies)  # "I'm allergic btw": ask
+    guessed = rules.allergy_unclear and rules.text.isascii() and not any(words(str(f)) & words(rules.text) for f in allergies)  # "I'm allergic btw": ask
     unclear = form.get("allergy_food_unknown") or (rules.allergy_unclear and not (asking and rules.question))
     p.allergy_unclear = bool(unclear and (guessed or not known) and not ALLERGY_DISMISSED.search(rules.text.lower()))
 
