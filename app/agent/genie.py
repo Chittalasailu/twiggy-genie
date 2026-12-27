@@ -349,7 +349,7 @@ async def allergy_answered(turn: Turn) -> bool:
     turn.p to the earlier request with the answer added. False when the message has been dealt with here."""
     remember_limits(turn)  # "I'm jain" instead of an answer still counts
     p, st, original, said = turn.p, turn.state, turn.state["allergy_open"], turn.p.text.lower().replace("\u2019", "'")
-    if p.wants_cancel or p.wants_clear or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change:
+    if p.wants_cancel or p.wants_clear or p.wants_cart or p.wants_track or p.wants_history or p.thanks or p.wants_help or p.wants_address_change:
         return True  # none of these can order anything, and the question stays open
     stated = p.allergens or p.avoid_always or p.avoid or p.unchecked_allergy  # "I'm allergic to milk", "no nuts"
     foods = [*allergy_words(said), *([p.dish_query] if p.dish_query else [i.dish for i in p.items])]  # "it's milk", "fish"
@@ -537,6 +537,8 @@ async def direct_request(turn: Turn, offer: Optional[dict]) -> bool:
             await turn.say("Cart cleared.")
             return False
         await turn.say("Cart cleared." + ("" if st["allergy_open"] else " What would you like instead?"))
+    elif p.wants_history and not p.names_food:
+        await history(turn)
     elif not p.names_food and (p.wants_track or ("eta" in p.asks and st["last_order_id"] and not turn.cart_now()["items"])):
         await track(turn)
     elif p.wants_cart and not p.is_edit:
@@ -555,6 +557,12 @@ async def cancel(turn: Turn, offer: Optional[dict]) -> None:
     """"cancel it" is about the preview on screen if there is one, and only otherwise about a placed order."""
     st, cart = turn.state, turn.cart_now()
     st["clarify"] = None
+    named = order_id_in(turn.p.text)
+    if named:
+        res = await turn.call("cancel_order", {"order_id": named})
+        turn.outcome = "cancelled" if res.ok else "info"
+        await turn.say(f"Cancelled order {named}." if res.ok else f"I couldn't cancel it: {res.error['message']}")
+        return
     which = turn.p.cancel_which
     if which and not (turn.prior_pending and any(rules.is_dish(i, which) for i in cart["items"])):
         await cancel_named(turn, which)
@@ -631,8 +639,22 @@ async def cancel_named(turn: Turn, which: str) -> None:
         await turn.say(f"Cancelled order {names([o])}." if res.ok else f"I couldn't cancel {names([o])}: {res.error['message']}")
 
 
+def order_id_in(text: str) -> Optional[str]:
+    m = re.search(r"\bord_[\w-]+", text)
+    return m.group(0) if m else None
+
+
+async def history(turn: Turn) -> None:
+    res = await turn.call("list_orders", {"limit": 5})
+    turn.outcome = "info"
+    orders = res.data["orders"] if res.ok else []
+    await turn.say("You haven't ordered anything yet." if not orders else "Your latest orders:\n" + "\n".join(
+        f"• {item_list(o['items'])} from {o['restaurant_name']}: ₹{payable(o)}, {o['status'].replace('_', ' ').lower()} ({o['order_id']})"
+        for o in orders) + "\nSay \"repeat my last order\" to have the latest one again.")
+
+
 async def track(turn: Turn) -> None:
-    res = await turn.call("track_order", {"order_id": turn.state["last_order_id"]})
+    res = await turn.call("track_order", {"order_id": order_id_in(turn.p.text) or turn.state["last_order_id"]})
     turn.outcome = "tracked"
     if not res.ok:
         await turn.say(res.error["message"])
@@ -881,7 +903,7 @@ async def present_preview(turn: Turn) -> None:
 async def keep_open_offer(turn: Turn, offer: Optional[dict], options: list[dict]) -> None:
     """A question or a "thanks" does not turn down what Genie proposed before it."""
     p, st = turn.p, turn.state
-    small_talk = p.asks or p.open_question or p.wants_cart or p.wants_track or p.thanks or p.wants_help or p.wants_address_change
+    small_talk = p.asks or p.open_question or p.wants_cart or p.wants_track or p.wants_history or p.thanks or p.wants_help or p.wants_address_change
     if (not small_talk or turn.outcome not in ("info", "tracked") or turn.cart_changed or p.wants_clear
             or st["offer"] or st["options"] or st["pending"]):
         return

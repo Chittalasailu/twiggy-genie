@@ -477,3 +477,19 @@ def test_an_allergy_after_a_denied_one_still_counts():
 def test_the_rules_answer_a_price_question_without_adding_it(base_url, make_user, message):
     outs, cart, _ = talk(base_url, make_user, [message])
     assert not cart and "Masala Dosa" in outs[0]["reply"] and parse("masala dosa low price").has_request and not parse("masala dosa low price").question
+
+
+@pytest.mark.parametrize("message", ["show my order history", "show my past orders", "what did I order last time?", "my orders"])
+def test_order_history(base_url, make_user, message):
+    outs, _, _ = talk(base_url, make_user, [message, "masala dosa", "yes", message])
+    assert "haven't ordered" in outs[0]["reply"] and "Masala Dosa" in outs[3]["reply"] and outs[3]["outcome"] == "info"
+
+
+def test_an_order_named_by_its_id(base_url, make_user, monkeypatch):
+    monkeypatch.setattr("app.config.SIM_SECONDS_PER_MINUTE", 600)
+    token = make_user(budget=5000)["token"]
+    _, _, uid = chat(base_url, token, ["masala dosa", "yes"])
+    first = orders_of(uid)[0].id
+    outs, _, _ = chat(base_url, token, ["idli", "yes", f"where is order {first}?", f"cancel {first}"])
+    assert first in outs[2]["reply"] and first in outs[3]["reply"]
+    assert {o.id: o.status for o in orders_of(uid)}[first] == "CANCELLED" and sum(o.status == "CANCELLED" for o in orders_of(uid)) == 1

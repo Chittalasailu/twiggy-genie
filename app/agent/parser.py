@@ -109,6 +109,7 @@ class Parsed:
     thanks: bool = False
     wants_help: bool = False
     wants_track: bool = False
+    wants_history: bool = False
     wants_cancel: bool = False
     wants_cart: bool = False
     cancel_which: Optional[str] = None  # "all", "2" of them, "first", "last", "part" of an order, or the dish in it
@@ -382,6 +383,8 @@ def _read_intent(p: Parsed, t: str) -> None:
                                    r"something|anything|kuch)\b", wishes))
     p.recommend = bool(re.search(r"\b(recommend|suggest|whatever|your choice|best|popular|surprise)\b", s))
     p.wants_track = bool(re.search(r"\b(track|where is|where'?s|status|kab aayega|kahan hai)\b", s)) and "address" not in s
+    p.wants_history = bool(re.search(r"\border history\b|\b(?:past|previous|old|earlier|recent|all my|my last \w+|my) orders\b"
+                                     r"|\bwhat (?:did|have) (?:i|we) (?:order|eat|get|have)(?:ed)?\b", s)) and not (p.wants_cancel or p.wants_track)
     for city in CITY_CENTERS:
         if re.search(rf"\bin {city.lower()}\b", s):
             p.city = city

@@ -125,7 +125,7 @@ _CANCEL_WORD = re.compile(r"\bcan[cs](?:el|le)|\bscrap\b|\bdon'?t (?:send|delive
 def worth_reading(p: Parsed) -> bool:
     """False for messages with one possible meaning: a yes, a greeting, or only dishes and numbers ("2 masala dosa")."""
     text = p.text.lower()
-    if p.affirm or p.greeting or p.thanks or p.wants_help or _NO.fullmatch(text.strip()):
+    if p.affirm or p.greeting or p.thanks or p.wants_help or (p.wants_history and not p.names_food) or _NO.fullmatch(text.strip()):
         return False
     if any(c.isalpha() and not c.isascii() for c in text):  # "मसाला डोसा": the rules read only English letters
         return True
