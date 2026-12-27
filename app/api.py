@@ -217,7 +217,7 @@ def api_cancel(order_id: str, body: CancelIn = CancelIn(), user: User = Depends(
 
 @router.get("/orders/{order_id}/stream")
 async def api_order_stream(order_id: str, token: str = Depends(bearer)):
-    """Server-sent events with each status change until the order is delivered or cancelled."""
+    """Server-sent events with each new status or ETA until the order is delivered or cancelled."""
 
     def snapshot():
         with session_scope() as db:
@@ -232,10 +232,10 @@ async def api_order_stream(order_id: str, token: str = Depends(bearer)):
         last = None
         snap = first
         for _ in range(3600):
-            if snap["status"] != last:
-                last = snap["status"]
+            if (snap["status"], snap["minutes_remaining"]) != last:
+                last = (snap["status"], snap["minutes_remaining"])
                 yield f"event: status\ndata: {json.dumps(snap)}\n\n"
-                if last in ("DELIVERED", "CANCELLED"):
+                if snap["status"] in ("DELIVERED", "CANCELLED"):
                     return
             else:
                 yield ": keep-alive\n\n"

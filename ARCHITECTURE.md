@@ -173,7 +173,7 @@ session too.
 paragraphs from code, token deltas when the LLM writes the reply), `cart`, `preview`, `order`, `notice` (the LLM planner failed and code answered instead), `error`, `done`
 (outcome, tool calls, latency, tokens, cost, `read_by`: `llm` or `rules`, and `understood`: what Genie took the message to
 mean). The browser reads them with `fetch` so the token stays in a header, never in a URL. `/api/orders/{id}/stream` pushes
-each status change until the order is delivered or cancelled.
+each new status or ETA until the order is delivered or cancelled.
 
 ## MCP transport choices
 

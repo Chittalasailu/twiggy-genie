@@ -37,7 +37,7 @@ async function api(path, opts = {}) {
   const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (owner !== state.token) return new Promise(() => {}); // it was for a user who has logged out: show it to nobody
   if (!res.ok) {
-    if (res.status === 401 && state.token) logout();
+    if (res.status === 401 && state.token) sessionEnded();
     throw Object.assign(new Error(body?.message || `Request failed (${res.status})`), { status: res.status });
   }
   return body;
@@ -143,9 +143,11 @@ function formJson(form) {
 
 function logout() {
   api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  if (localStorage.getItem("twiggy_token") === state.token) { // another tab may have logged in as someone else
+    localStorage.removeItem("twiggy_token");
+    localStorage.removeItem("twiggy_chat");
+  }
   state.token = null;
-  localStorage.removeItem("twiggy_token");
-  localStorage.removeItem("twiggy_chat");
   sessionStorage.removeItem("twiggy_sent");
   state.sessionId = null;
   state.saved = 0;
@@ -170,13 +172,19 @@ function logout() {
   showAuth();
 }
 
+function sessionEnded() {
+  logout();
+  $("#authError").textContent = "Your session ended. Log in again.";
+}
+
 // ------------------------------------------------------------------ chat rendering
 function addEl(cls, html) {
   const el = document.createElement("div");
   el.className = cls;
   el.innerHTML = html;
-  $("#messages").appendChild(el);
-  el.scrollIntoView({ block: "end", behavior: "smooth" });
+  const box = $("#messages");
+  box.appendChild(el);
+  box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); // not scrollIntoView, which also moves the page
   return el;
 }
 
@@ -272,9 +280,13 @@ async function send(text) {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ message: text, session_id: state.sessionId }),
       signal: stream.signal,
-    }).catch(() => { throw new Error(UNREACHABLE); });
+    }).catch(() => {
+      if (!state.leaving) sessionStorage.removeItem("twiggy_sent"); // the server never got it; a reload cuts it off too
+      throw new Error(UNREACHABLE);
+    });
     if (!res.ok) {
       sessionStorage.removeItem("twiggy_sent");
+      if (res.status === 401) return sessionEnded();
       throw new Error((await res.json().catch(() => ({}))).message || `Chat failed (${res.status})`);
     }
     for await (const ev of sse(res)) {
@@ -440,9 +452,9 @@ function renderCart(cart) {
       <span class="dot ${i.veg_type}" title="${i.veg_type}"></span>
       <span>${esc(i.name)}<br><span class="small muted">${rupees(i.unit_price)} · spice ${i.spice_level}/5${i.added_by ? ` · added by ${esc(i.added_by)}` : ""}</span></span>
       <span class="qty">
-        <button aria-label="One less" data-qty="${i.dish_id}" data-step="-1" data-n="${i.quantity - 1}">−</button>
+        <button aria-label="One less" data-qty="${i.dish_id}" data-step="-1">−</button>
         <span>${i.quantity}</span>
-        <button aria-label="One more" data-qty="${i.dish_id}" data-step="1" data-n="${i.quantity + 1}">+</button>
+        <button aria-label="One more" data-qty="${i.dish_id}" data-step="1">+</button>
       </span>
     </div>`).join("");
   const warns = cart.warnings.map((w) => `<div class="warn-line">${esc(w)}</div>`).join("");
@@ -577,7 +589,7 @@ function wire() {
 
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send($("#input").value); });
   $("#input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#input").value); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("#input").value); }
   });
   $("#input").addEventListener("input", (e) => { $("#limitNote").hidden = e.target.value.length < e.target.maxLength; });
   document.addEventListener("click", async (e) => {
@@ -591,7 +603,11 @@ function wire() {
     const q = e.target.closest("[data-qty]");
     if (q && !state.cartBusy) {
       state.cartBusy = true; // a second fast click would send the same quantity again
-      try { cartChanged(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity: Number(q.dataset.n) }) })); }
+      try {
+        const line = (await api("/api/cart")).items.find((i) => i.dish_id === q.dataset.qty); // a friend may have added one
+        const quantity = Math.max(0, (line?.quantity || 0) + Number(q.dataset.step));
+        cartChanged(await api(`/api/cart/items/${q.dataset.qty}`, { method: "PUT", body: JSON.stringify({ quantity }) }));
+      }
       catch (err) { addEl("notice warn", esc(err.message)); }
       finally { state.cartBusy = false; }
     }
@@ -606,6 +622,7 @@ function wire() {
   });
 
   $("#btnLogout").addEventListener("click", logout);
+  window.addEventListener("beforeunload", () => { state.leaving = true; });
 
   $("#btnProfile").addEventListener("click", () => {
     const f = $("#profileForm"), p = state.profile;
