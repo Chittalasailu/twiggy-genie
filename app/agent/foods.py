@@ -75,6 +75,24 @@ def asks_about_labels(t: str) -> bool:
     return not _ALLERGY_HINT.search(t) and not re.search(r"\b(?:i|i'm|we|we're|my|me|our)\b", t)
 
 
+_LABEL_FOODS = rf"(?P<foods>{_ALLERGEN}(?:(?:\s*(?:,|/|\bor\b|\band\b)\s*)(?:any )?{_ALLERGEN})*)"
+_DISH_LABEL_QUESTIONS = [re.compile(rx) for rx in (
+    rf"\b(?:does|do)\b(?! (?:you|they|we)\b).*?\b(?:have|has|contains?|includes?)\b (?:any |some )?{_LABEL_FOODS}",
+    rf"(?:^|;|\bof (?:these|those|them)\b)\s*(?:and |so |ok |but )*(?:is|are)\b(?! there\b).*?\b{_LABEL_FOODS}[- ]free\b",
+    rf"\b(?:is|are) there (?:any |some )?{_LABEL_FOODS} in\b")]
+
+
+def read_dish_label_question(p, t: str) -> str:
+    """"Does butter chicken have dairy?" The dish stays in the text, and dairy is not read as the user's allergy."""
+    m = next((m for rx in _DISH_LABEL_QUESTIONS if (m := rx.search(t))), None)
+    if not m:
+        return t
+    foods = re.split(r"\s*(?:,|/|\bor\b|\band\b)\s*(?:any )?", m.group("foods"))
+    p.asked_allergens = normalize_allergens(re.sub(r" (?:products?|items?)$", "", f) for f in foods if f)
+    p.asks, p.browse = ["contents"], False
+    return t[:m.start("foods")] + " ; " + t[m.end("foods"):]
+
+
 def read_label_question(p, t: str) -> str:
     p.asked_allergens = normalize_allergens(re.sub(r" (?:products?|items?)$", "", w) for w in _ANY_ALLERGEN.findall(t))
     return _ANY_ALLERGEN.sub(" ; ", t)

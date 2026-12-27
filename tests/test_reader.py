@@ -617,3 +617,79 @@ def test_an_allergy_the_user_never_named_does_not_answer_the_question(talks):
     assert "Which food" not in outs[1]["reply"] and cart
     outs, cart, _ = talks(asked, ("the penuts ones", {"intent": "limits_only", "allergies": ["peanuts"]}), ("lemon rice", None))
     assert not cart
+
+
+ASK_LABEL = {"intent": "ask", "topics": ["ingredients"]}
+
+
+@pytest.mark.parametrize("form", [None, {**ASK_LABEL, "dishes": [{"dish": "lemon rice"}], "asked_ingredients": ["peanuts"]}])
+def test_a_label_question_about_a_dish_is_answered(talks, form):
+    out, cart, _ = talks(("does lemon rice have peanuts?", form), city="Bengaluru")
+    assert not cart and out[-1]["reply"].count("contains peanut") == out[-1]["reply"].count("• Lemon Rice") > 0
+
+
+@pytest.mark.parametrize("form", [None, {**ASK_LABEL, "dishes": [{"dish": "pav bhaji"}], "asked_ingredients": ["gluten"]}])
+def test_a_label_question_is_not_an_allergy(talks, form):
+    out, cart, _ = talks(("is pav bhaji gluten free?", form), ("ok pav bhaji please", None), city="Bengaluru")
+    assert "contains gluten" in out[0]["reply"] and list(cart) == ["Pav Bhaji"]
+
+
+@pytest.mark.parametrize("question", ["does butter chicken have dairy?", "is masala dosa gluten free?", "masala dosa prices",
+                                      "compare masala dosa and idli prices", "is there peanut in lemon rice?"])
+def test_a_question_leaves_the_cart_alone(talks, question):
+    out, cart, _ = talks(("medu vada", None), (question, None), city="Bengaluru")
+    assert out[-1]["outcome"] == "info" and cart == {"Medu Vada": 1}
+
+
+def test_prices_of_two_dishes_are_not_an_order(talks):
+    form = {"intent": "ask", "topics": ["price"], "dishes": [{"dish": "masala dosa"}, {"dish": "idli"}]}
+    out, cart, _ = talks(("compare masala dosa and idli prices", form), city="Bengaluru")
+    assert not cart and "Masala Dosa" in out[-1]["reply"] and "Idli" in out[-1]["reply"]
+
+
+@pytest.mark.parametrize("question, form", [
+    ("which of these arrives quickest?", None), ("which of these arrives quickest?", {"intent": "ask", "topics": ["time"]}),
+    ("which one is the least spicy?", None), ("are any of these mild?", {"intent": "ask", "topics": ["spice"]}),
+    ("do any of these have nuts?", None)])
+def test_a_question_about_the_list_on_screen(talks, question, form):
+    out, cart, _ = talks(("show me biryanis", None), (question, form), ("the first one", None), city="Hyderabad")
+    answer = out[1]["reply"].split("\n")
+    assert len(answer) > 2 and all("Biryani" in line for line in answer if line)
+    assert list(cart) == [answer[0].split(" (")[0].split(" from ")[0]]  # the list keeps the order of the answer
+
+
+@pytest.mark.parametrize("said", ["I don't like spicy food", "I hate spicy food", "I can't do more than 300"])
+@pytest.mark.parametrize("form", [None, {"intent": "order", "spice": "mild"}, {"intent": "other"}])
+def test_a_dislike_adds_nothing(talks, said, form):
+    out, cart, _ = talks(("masala dosa", None), (said, form), city="Bengaluru")
+    assert cart == {"Masala Dosa": 1}, out[-1]["reply"]
+
+
+@pytest.mark.parametrize("said, form, expected", [
+    ("and one more for my roommate", {"intent": "add", "quantity": 1}, {"Veg Dum Biryani": 2}),
+    ("and one more for my roommate", None, {"Veg Dum Biryani": 2}),
+    ("add one more dish", {"intent": "add", "quantity": 1}, {"Veg Dum Biryani": 1, "Paneer Biryani": 1})])
+def test_one_more_is_the_same_dish(talks, said, form, expected):
+    assert talks(("veg biryani", None), (said, form), city="Hyderabad")[1] == expected
+
+
+@pytest.mark.parametrize("said, form, expected", [
+    ("change one of the dosas to a mysore dosa", None, {"Masala Dosa": 1, "Mysore Masala Dosa": 1}),
+    ("change one of the dosas to a mysore dosa", {"intent": "change", "swap_out": "masala dosa", "dishes": [{"dish": "mysore dosa", "quantity": 1}]},
+     {"Masala Dosa": 1, "Mysore Masala Dosa": 1}),
+    ("change the dosas to mysore dosa", None, {"Mysore Masala Dosa": 2})])
+def test_swap_only_as_many_as_asked(talks, said, form, expected):
+    assert talks(("do plate masala dosa", None), (said, form), city="Bengaluru")[1] == expected
+
+
+def test_the_request_survives_the_allergy_question(talks):
+    out, cart, _ = talks(("order me biryani, careful I have allergies", {"intent": "order", "dishes": [{"dish": "biryani"}], "allergy_food_unknown": True}),
+                         ("cashews", {"intent": "limits_only", "allergies": ["cashews"]}), city="Hyderabad")
+    assert out[0]["outcome"] == "clarify" and list(cart) == ["Hyderabadi Chicken Biryani"]
+
+
+def test_repeat_a_named_order(talks):
+    out, cart, _ = talks(("masala dosa", None), ("yes", None), ("reorder", None), city="Bengaluru")
+    assert cart == {"Masala Dosa": 1}
+    out, cart, _ = talks(("masala dosa", None), ("yes", None), ("repeat order ord_nope", None), city="Bengaluru")
+    assert not cart and "can't find order ord_nope" in out[-1]["reply"]

@@ -315,6 +315,11 @@ async def accept_offer(turn: Turn, offer: dict, qty: Optional[int] = None) -> No
         await add_dish(turn, wanted, qty or item.get("quantity") or 1)
 
 
+def order_id_in(text: str) -> Optional[str]:
+    m = re.search(r"\bord_[\w-]+", text)
+    return m.group(0) if m else None
+
+
 async def reorder(turn: Turn) -> None:
     """"My usual" (the dish ordered most) or "repeat my last order" (all of it)."""
     p = turn.p
@@ -322,6 +327,13 @@ async def reorder(turn: Turn) -> None:
     orders = [o for o in res.data["orders"] if p.wants_last_order or o["status"] != "CANCELLED"] if res.ok else []
     if p.restaurant_query:
         orders = [o for o in orders if words(p.restaurant_query) <= words(o["restaurant_name"])]
+    named = order_id_in(p.text)
+    if named:
+        orders = [o for o in orders if o["order_id"] == named]
+        if not orders:
+            turn.outcome = "info"
+            await turn.say(f"I can't find order {named} among your orders.")
+            return
     if not orders:
         turn.outcome = "info"
         where = f" from {p.restaurant_query.title()}" if p.restaurant_query else ""
@@ -647,7 +659,8 @@ async def swap(turn: Turn, removed: Sequence[dict] = ()) -> None:
     line = gone or await find_line(turn, cart["items"], p.swap_target, "swap")
     if not line:
         return
-    qty = p.quantity or line["quantity"]
+    stays = max(0, line["quantity"] - (p.swap_count or line["quantity"])) if not gone else 0
+    qty = p.quantity or line["quantity"] - stays
     if p.elsewhere:
         p.dish_query = p.dish_query or base_name(line["name"]).lower()
         await offer_swap_elsewhere(turn, cart, line, [], qty)
@@ -682,12 +695,12 @@ async def swap(turn: Turn, removed: Sequence[dict] = ()) -> None:
     best = max(options, key=lambda d: (len(old & words(d["name"])), d["veg_type"] == line["veg_type"],
                                        -abs(line["spice_level"] - 1 - d["spice_level"]), d["rating"]))
     if not gone:
-        await turn.call("update_cart_item", {"dish_id": line["dish_id"], "quantity": 0})
+        await turn.call("update_cart_item", {"dish_id": line["dish_id"], "quantity": stays})
     if await add_dish(turn, best, qty):
         await turn.say(f"Swapped {line['name']} (₹{line['unit_price']}, spice {line['spice_level']}/5) for {best['name']} "
                        f"(₹{best['price']}, spice {best['spice_level']}/5).")
     elif not gone:
-        await turn.call("add_to_cart", {"dish_id": line["dish_id"], "quantity": line["quantity"]})
+        await turn.call("add_to_cart", {"dish_id": line["dish_id"], "quantity": line["quantity"] - stays})
 
 
 async def offer_swap_elsewhere(turn: Turn, cart: dict, line: dict, unsuitable: list[dict], qty: int) -> None:
@@ -799,8 +812,8 @@ def dish_facts(p: Parsed, d: dict, restaurant_rating: Optional[float]) -> list[s
 
 
 async def answer_about(turn: Turn, items: list[dict]) -> None:
-    """Answer a question about dishes Genie showed but has not added."""
-    p, out, menus = turn.p, [], {}
+    """Answer a question about dishes Genie showed but has not added. Several dishes come best first."""
+    p, found, menus = turn.p, [], {}
     turn.outcome = "info"
     for i in items:
         with session_scope() as db:
@@ -811,7 +824,7 @@ async def answer_about(turn: Turn, items: list[dict]) -> None:
                 await turn.say(f"I can't look that up right now: {res.error['message']}")
                 return
             menus[rid] = res.data
-        d = next(d for d in menus[rid]["dishes"] if d["id"] == i["dish_id"])
+        d = {**next(d for d in menus[rid]["dishes"] if d["id"] == i["dish_id"]), "_r_name": menus[rid]["restaurant"]["name"]}
         parts = dish_facts(p, d, menus[rid]["restaurant"]["rating"])
         if "price" in p.asks:
             qty = p.what_if.n if p.what_if and p.what_if.op == "set" else i.get("quantity") or 1
@@ -821,10 +834,18 @@ async def answer_about(turn: Turn, items: list[dict]) -> None:
         if "eta" in p.asks:
             parts.append(f"about {d['eta_minutes']} minutes after you order")
         if parts:
-            out.append(f"{d['name']}: {', '.join(parts)}.")
+            found.append((d, ", ".join(parts)))
+    hottest = re.search(r"\b(?:spiciest|hottest|most)\b", p.text.lower())
+    best_first = {"eta": lambda d: d["eta_minutes"], "price": lambda d: d["price"], "rating": lambda d: -d["rating"],
+                  "spice": lambda d: -d["spice_level"] if hottest else d["spice_level"]}
+    if len(found) > 1 and p.asks[0] in best_first:
+        found.sort(key=lambda f: best_first[p.asks[0]](f[0]))
+    if len(found) > 1:
+        turn.state["options"] = [as_option(d) for d, _ in found]
+    out = [f"{d['name']}{' from ' + d['_r_name'] if len(found) > 1 else ''}: {facts}." for d, facts in found]
     if "address" in p.asks:
         out.append(f"I'd send it to {turn.user['address'] or turn.user['city'] + ' city centre'}.")
-    await turn.say(" ".join(out))
+    await turn.say(("\n" if len(found) > 1 else " ").join(out))
 
 
 async def browse(turn: Turn) -> None:
@@ -855,9 +876,15 @@ async def browse(turn: Turn) -> None:
         best.setdefault(base_name(d["name"]) if p.restaurant_query or p.wants_menu else (d["_r_id"], d["_asked"]), d)
     shown = list(best.values())[:6]
     if not shown:
+        conflict = find_conflict(turn, p.dish_query, p.cuisine) if p.dish_query or p.cuisine else None
+        if conflict:
+            await turn.say(f"I can't order {conflict['label']} for you: {conflict['why']}.")
+            return
         await turn.say(f"No, I couldn't find {p.dish_query or 'anything that fits'} near you in {turn.user['city']}.")
         return
     turn.state["options"] = [as_option(d) for d in shown]
+    labels = replace(p, asks=["contents"] if "contents" in p.asks else [])
     lines = "\n".join(f"• {d['name']}" + ("" if p.restaurant_query or p.wants_menu else f" from {d['_r_name']} (rated {d['_r_rating']})")
-                      + f": ₹{d['price']}, {d['eta_minutes']} min, spice {d['spice_level']}/5" for d in shown)
+                      + ": " + ", ".join([f"₹{d['price']}", f"{d['eta_minutes']} min", f"spice {d['spice_level']}/5", *dish_facts(labels, d, None)])
+                      for d in shown)
     await turn.say(f"{title}:\n{lines}\nTell me which one to add, for example \"the first one\".")

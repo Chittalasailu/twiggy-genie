@@ -148,7 +148,10 @@ async def handle(turn: Turn, mode: str) -> None:
         turn.prior_pending = None
     if await direct_request(turn, offer):
         return
-    about = asked_about(p, offer, options)
+    if p.option and not options:  # "add the second one too", after the first
+        options = st.get("listed") or []
+    st["listed"] = options or st.get("listed") or []
+    about = asked_about(turn, offer, options)
     if about:
         await rules.answer_about(turn, about)
         return
@@ -386,7 +389,8 @@ async def allergy_answered(turn: Turn) -> bool:
     turn.p = both = parse(f"{original}. " + (said if stated else "allergic to " + " and ".join(foods)))
     before = read_again(original, st["allergy_form"]) if st["allergy_form"] else both
     for reading in (turn.with_answer, before):  # the LLM was told what the question was about
-        if reading and reading is not both and (reading.has_request or reading.is_edit or reading.limits_only):
+        asked_for = before.has_request or before.is_edit  # "biryani please, I have allergies" - "cashews": still the biryani
+        if reading and reading is not both and (reading.has_request or reading.is_edit or reading.limits_only and not asked_for):
             turn.p = reading
             turn.p.avoid += [f for f in both.avoid if f not in turn.p.avoid]
             turn.p.accepts = False
@@ -570,7 +574,7 @@ async def cancel(turn: Turn, offer: Optional[dict]) -> None:
     """"cancel it" is about the preview on screen if there is one, and only otherwise about a placed order."""
     st, cart = turn.state, turn.cart_now()
     st["clarify"] = None
-    named = order_id_in(turn.p.text)
+    named = rules.order_id_in(turn.p.text)
     if named:
         res = await turn.call("cancel_order", {"order_id": named})
         turn.outcome = "cancelled" if res.ok else "info"
@@ -652,11 +656,6 @@ async def cancel_named(turn: Turn, which: str) -> None:
         await turn.say(f"Cancelled order {names([o])}." if res.ok else f"I couldn't cancel {names([o])}: {res.error['message']}")
 
 
-def order_id_in(text: str) -> Optional[str]:
-    m = re.search(r"\bord_[\w-]+", text)
-    return m.group(0) if m else None
-
-
 async def history(turn: Turn) -> None:
     res = await turn.call("list_orders", {"limit": 5})
     turn.outcome = "info"
@@ -667,7 +666,7 @@ async def history(turn: Turn) -> None:
 
 
 async def track(turn: Turn) -> None:
-    res = await turn.call("track_order", {"order_id": order_id_in(turn.p.text) or turn.state["last_order_id"]})
+    res = await turn.call("track_order", {"order_id": rules.order_id_in(turn.p.text) or turn.state["last_order_id"]})
     turn.outcome = "tracked"
     if not res.ok:
         await turn.say(res.error["message"])
@@ -677,13 +676,15 @@ async def track(turn: Turn) -> None:
                    + (f", about {d['minutes_remaining']} min to go." if d["minutes_remaining"] else "."))
 
 
-def asked_about(p: Parsed, offer: Optional[dict], options: list[dict]) -> list[dict]:
+def asked_about(turn: Turn, offer: Optional[dict], options: list[dict]) -> list[dict]:
     """The dishes Genie just proposed or listed that a question like "is the second one spicy?" is about."""
-    if not p.asks or p.is_edit or p.browse:
+    p = turn.p
+    if not p.asks or p.is_edit or p.browse or p.off_menu:
         return []
     if p.option:
         return [options[p.option - 1 if p.option > 0 else -1]] if -1 <= p.option <= len(options) and options else []
-    shown = offer["items"] if offer else options if p.dish_query else []
+    the_list = re.search(r"\b(?:these|those|them|they|which|any)\b", p.text.lower()) or not turn.cart_now()["items"]
+    shown = offer["items"] if offer else options if p.dish_query or the_list else []
     return [i for i in shown if rules.is_dish(i, p.dish_query)] if p.dish_query else shown
 
 

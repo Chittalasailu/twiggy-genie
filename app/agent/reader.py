@@ -117,7 +117,7 @@ _PLAIN = set("a an and the please pls i want get me order some make it more less
              ) | {word for number in _NUMBERS for word in number.split()}
 _NO = re.compile(r"(?:no|nope|nah|nahi|nahin|no thanks|not now|wait|stop|never ?mind|cancel)[\s.!]*")
 _ASKING = re.compile(r"\?|\b(?:what|which|how|is|are|does|do|can|could|will|would|should|if|when|where|why|who|show|list|see|menus?|options?|"
-                     r"any|have|price|cost|rate|spice level|places?|restaurants?|near(?:by)?|details?|about|not sure|batao|suggest|tell|recommend|choices?|browse|wonder\w*|kya|kitn\w+|kaisa|dikha\w*)\b")
+                     r"any|have|price|cost|rate|spice level|compare|cheaper|places?|restaurants?|near(?:by)?|details?|about|not sure|batao|suggest|tell|recommend|choices?|browse|wonder\w*|kya|kitn\w+|kaisa|dikha\w*)\b")
 _ABOUT_ME = re.compile(r"\b(?:i|i'm|im|my|we|never|ever|always)\b")
 _CANCEL_WORD = re.compile(r"\bcan[cs](?:el|le)|\bscrap\b|\bdon'?t (?:send|deliver)|\bcall (?:\w+ ){0,3}off\b|\bmat bhej|\brok (?:do|lo)|\bradd\b")
 
@@ -159,6 +159,9 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     plain_request = rules.has_request and not (rules.asks or rules.browse or rules.is_edit or _ASKING.search(rules.text.lower()))
     if (intent == "limits_only" and rules.order_words and rules.has_request and not _ABOUT_ME.search(rules.text.lower())) or (intent in ("ask", "browse") and plain_request):
         intent = "order"  # "jain food, gluten free" and "a dessert under 150" ask for food, not for information
+    names_food = form.get("dishes") or form.get("cuisine")
+    if rules.limits_only and intent in ("order", "add", "change", "other") and not names_food:
+        intent = "limits_only"  # "I don't like spicy food" asks for nothing
     if intent in ("accept", "add") and (form.get("remove") or form.get("quantity_changes")):
         intent = "change"
     asking = intent in ("ask", "browse")
@@ -185,6 +188,8 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
     if intent in ("order", "add"):
         p.order_words = True
         p.add_more = intent == "add" and (p.names_food or not p.off_menu)
+        if p.add_more and not (p.names_food or p.option) and rules.qty_edit and rules.qty_edit.op == "add":
+            p.qty_edit, p.quantity, p.add_more = rules.qty_edit, None, False  # "one more for my friend": more of the same
     elif intent == "change":
         _read_changes(p, form, rules, seen)
     elif intent == "pick":
@@ -333,7 +338,7 @@ def _read_food(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -
 
 def _read_question(p: Parsed, form: dict, rules: Parsed) -> None:
     p.question, p.asks_cancel = True, rules.asks_cancel
-    p.asks = [_TOPIC[t] for t in _list(form.get("topics")) if t in _TOPIC]
+    p.asks = [_TOPIC[t] for t in _list(form.get("topics")) if t in _TOPIC] or list(rules.asks)
     p.asked_allergens = _labelled(_list(form.get("asked_ingredients")))
     n = _positive(form.get("what_if_quantity"))
     p.what_if = Edit("set", n, None) if n else None
@@ -384,8 +389,8 @@ def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]
         p.new_cart = p.order_words = True
         return
     p.swap = bool(form.get("swap_out") or style == "different" or p.elsewhere or (p.cheaper and p.names_food)) and not keep
-    p.swap_target = None if goes == "*" else goes
-    p.add_more = p.names_food and not p.swap and not (p.less_spicy or p.more_spicy or p.cheaper)
+    p.swap_target, p.swap_count = None if goes == "*" else goes, rules.swap_count
+    p.add_more = p.names_food and not p.swap and (rules.add_more or not (p.less_spicy or p.more_spicy or p.cheaper))
     if not (p.is_edit or p.names_food or keep):
         p.cheaper, p.less_spicy, p.more_spicy = p.cheap, p.spice == "mild", p.spice == "hot"
         if not p.is_edit:

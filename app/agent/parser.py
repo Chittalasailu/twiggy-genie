@@ -21,7 +21,7 @@ from ..db import session_scope
 from ..geo import CITY_CENTERS
 from ..models import Dish, Restaurant
 from ..text import fix_spelling, stem, words
-from .foods import asks_about_labels, read_avoided_foods, read_diet, read_label_question, read_off_menu
+from .foods import asks_about_labels, read_avoided_foods, read_diet, read_dish_label_question, read_label_question, read_off_menu
 
 _NUMBERS = {
     "one": 1, "single": 1, "ek": 1, "two": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "chaar": 4, "five": 5,
@@ -44,7 +44,7 @@ _CATEGORIES = {  # checked in this order: the first hit wins
     "breakfast": "breakfast", "nashta": "breakfast", "tiffin": "breakfast",
     "light": "light", "halka": "light", "healthy": "light", "salad": "light",
     "snack": "snack", "snacks": "snack",
-    "lunch": "lunch", "dinner": "dinner", "supper": "dinner", "khana": "meal", "meal": "meal", "thali": "meal",
+    "lunch": "lunch", "dinner": "dinner", "supper": "dinner", "meal": "meal", "thali": "meal",
 }
 
 # A yes is a message made only of these words: "yes please", "ok place it", "haan kar do". Anything more
@@ -77,8 +77,8 @@ _DONT_CANCEL = re.compile(r"\b(don'?t|do not|never|not)\s+(?:\w+\s+){0,2}cancel|
 _QUESTION = re.compile(r"^(?:(?:yes|ok|okay|sure|but|and|so|wait|no|oh|hmm)[ ,]+)*(?:what|what'?s|whats|how|is|are|was|does|do "
                        r"you|do they|did|(?:first |just )?tell me (?:the|what|how|if|whether|about|more)|which|when|where|who|why|will|kya|kitn[aei]|kab|have you|isn'?t)\b"
                        # "price of masala dosa", "masala dosa ka rate", "dosa places near me"
-                       r"|^(?:the )?(?:price|cost|rate|spice level) (?:of|for) (?!\d)|\bk[aie] (?:price|rate|daam)(?: batao)?$"
-                       r"|(?<!low )(?<!best )(?<!good )(?<!cheap )(?<!any )\b(?:price|cost|rate|spice level)$"
+                       r"|^compare\b|^(?:the )?(?:prices?|cost|rates?|spice level) (?:of|for) (?!\d)|\bk[aie] (?:price|rate|daam)(?: batao)?$"
+                       r"|(?<!low )(?<!best )(?<!good )(?<!cheap )(?<!any )\b(?:prices?|cost|rates?|spice level)$"
                        r"|^(?!.*\b(?:from|order|get|want|need)\b).*\b(?:places|restaurants)(?: near(?: ?by| me))?$")
 _POLITE_REQUEST = re.compile(r"^(?:please )?(?:can|could|would|will) (?:you|we)\b|^(?:can|could|may) i (?:get|have|order)\b")
 _OPTION = re.compile(r"\b(?:the )?(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|place|restaurant|dish)\b"
@@ -177,6 +177,7 @@ class Parsed:
     remove_targets: list[str] = field(default_factory=list)
     swap: bool = False
     swap_target: Optional[str] = None
+    swap_count: Optional[int] = None  # how many of them, None for all
     less_spicy: bool = False
     more_spicy: bool = False
     cheaper: bool = False
@@ -256,7 +257,11 @@ def parse(text: str) -> Parsed:
     t = _read_restaurant(p, t, menu)
     t = _read_time(p, t)
     t = _read_money(p, t)
-    if "contents" in p.asks and asks_about_labels(t):  # "is it gluten free?" is a question, not an allergy
+    if p.question and asks_about_labels(t):
+        t = read_dish_label_question(p, t)
+    if p.asked_allergens:
+        pass
+    elif "contents" in p.asks and asks_about_labels(t):  # "is it gluten free?" is a question, not an allergy
         t = read_label_question(p, t)
     else:
         t = read_avoided_foods(p, t, menu.dish_words)
@@ -268,13 +273,13 @@ def parse(text: str) -> Parsed:
     if p.option and not p.quantity and not p.qty_edit:  # "add the first one, 2 of them"
         m = re.search(rf"\b{_N}\b", t)
         p.quantity = _num(m.group(1)) if m else None
-    if not p.names_food and not re.search(r"\b(something|anything|some|few|kuch|else|for (?:him|her|them))\b", t):
+    if not p.names_food and not re.search(r"\b(something|anything|some|few|kuch|else|dish|thing|item|for (?:him|her|them))\b", t):
         p.add_more = False  # "add it": nothing to add
     _read_pick(p, rest)
     if p.elsewhere and not p.names_food and not p.question and re.search(r"\b(?:it|this|that|same)\b", rest):
         p.swap = True  # "I want it from another restaurant"
     if (_FOR_THE_CHAT.search(rest) and (p.spice == "mild" or p.max_total or p.max_each or p.max_eta) and not p.question
-            and not (p.names_food or p.order_words or p.is_edit or p.browse)):
+            and not (p.names_food or p.is_edit or p.browse or _GET_ME.search(_NEGATED.sub(" ", rest)))):
         p.limits_only = True
     if p.hypothetical:  # it asks about a change, so the change is not made
         p.what_if = p.qty_edit
@@ -290,7 +295,10 @@ def parse(text: str) -> Parsed:
     return p
 
 
-_FOR_THE_CHAT = re.compile(r"\bfrom now on\b|\balways\b|\bi (?:also |really |just )?(?:can'?t|cannot|don'?t|do not|never) (?:eat|have|like|handle|stand|take|tolerate|do)\b")
+_FOR_THE_CHAT = re.compile(r"\bfrom now on\b|\balways\b|\bi (?:also |really |just )?(?:(?:can'?t|cannot|don'?t|do not|never) "
+                           r"(?:eat|have|like|handle|stand|take|tolerate|do|spend)|hate|dislike|avoid|prefer)\b")
+_GET_ME = re.compile(r"\b(?:order|get|give|craving|hungry|bhook|khana|send|chahiye|mangwa|book|something|anything|kuch)\b")
+_NEGATED = re.compile(r"\b(?:can'?t|cannot|can not|don'?t|do not|doesn'?t|does not|never|won'?t)(?: really)? (?:want to eat|\w+)")
 
 
 def _read_pick(p: Parsed, t: str) -> None:
@@ -397,9 +405,9 @@ def _read_intent(p: Parsed, t: str) -> None:
                                    r"|\bstart (over|again|fresh)\b|\bsab (hata|nikal) do\b", s))
     p.wants_address_change = bool(re.search(r"\b(change|update|set|edit|new|different)\b.*\baddress\b"
                                             r"|\b(deliver|send) (it |this )?to (?!me\b|us\b|my (home|address)\b)\w", s))
-    p.wants_last_order = bool(re.search(r"\brepeat\b|\bsame (as|thing) (last|before|again)\b|\blast order again\b|\bsame again\b", s))
+    p.wants_last_order = bool(re.search(r"\brepeat\b|\bre-?order\b|\bsame (as|thing) (last|before|again)\b|\blast order again\b|\bsame again\b", s))
     p.wants_usual = not p.wants_last_order and bool(re.search(r"\b(usual|the regular|wahi)\b", s))
-    wishes = re.sub(r"\b(?:can'?t|cannot|can not|don'?t|do not|doesn'?t|does not|never|won'?t)(?: really)? (?:want to eat|\w+)", " ", s)
+    wishes = _NEGATED.sub(" ", s)
     p.order_words = bool(re.search(r"\b(order|get|give|want|craving|hungry|bhook|khana|send|chahiye|mangwa|book|food|eat|"
                                    r"something|anything|kuch)\b", wishes))
     p.recommend = bool(re.search(r"\b(recommend|suggest|whatever|your choice|best|popular|surprise)\b", s))
@@ -423,11 +431,15 @@ def _read_intent(p: Parsed, t: str) -> None:
         p.browse = True
 
 
+_COMPARES = {"eta": r"\b(?:quick|fast|soon)(?:er|est)?\b", "spice": r"\b(?:spic(?:y|ier|iest)|mild(?:er|est)?|hot(?:ter|test)?)\b",
+             "rating": r"\b(?:best|good|better|popular|(?:highest|top|best)[- ]rated)\b"}
+
+
 def _read_question(p: Parsed, s: str) -> None:
     about_order = {
         "eta": rf"\bhow (long|soon)\b|\bhow much time\b|\bwhen will\b|\beta\b|\bkitn[ai] (time|der)\b|\bkab tak\b|"
                rf"\b(get|have) {_THIS} in \d+",
-        "price": r"\bhow much\b(?! time)|\btotal\b|\bprice\b|\bcosts?\b|\brate\b|\bdaam\b|\bwhy\b.*\b(?:expensive|costly|much)\b|\bkitn[aei] (ka|ke|ki|hua|hoga|paisa)\b|\bbill\b",
+        "price": r"\bhow much\b(?! time)|\btotal\b|\bprices?\b|\bcosts?\b|\brates?\b|\bdaam\b|\bwhy\b.*\b(?:expensive|costly|much)\b|\bkitn[aei] (ka|ke|ki|hua|hoga|paisa)\b|\bbill\b",
         "spice": rf"\bhow (spicy|hot)\b|\bspice level\b|^(is|are) [\w ]+ (spicy|hot|mild)\s*\?|\b(is|are) {_THIS}( \w+)? (spicy|hot|mild)\b",
         "contents": rf"\bwhat'?s in (it|this|that)\b|\bi[ns]me(in)?\b.*\bhai\b|\bingredients?\b|\b(does|do) {_THIS} (have|contain)\b|\ballergens?\b|"
                     rf"\b(is|are) there (any )?[\w ]+ in (it|this|that|them|the)\b|"
@@ -436,6 +448,8 @@ def _read_question(p: Parsed, s: str) -> None:
         "address": r"\bwhere (will|do|are) (you|it)\b.*\b(deliver|come|coming|send)|\bwhich address\b",
     }
     p.asks = [topic for topic, rx in about_order.items() if re.search(rx, s)]
+    if re.search(r"\bwhich (?:one|of)\b|\bof (?:these|those|them)\b|\bare (?:these|those|they|any)\b", s):  # the dishes on screen
+        p.asks += [topic for topic, rx in _COMPARES.items() if topic not in p.asks and re.search(rx, s)]
     if not p.asks and not p.wants_cart and not p.wants_track:
         p.browse = bool(re.search(r"\b(do (you|they) (have|sell|serve)|have you got|is there|are there|any|anything|which|"
                                   r"what (else|all|are|do you have|dishes|restaurants|is available|options)|what'?s (good|available|there)|"
@@ -515,7 +529,7 @@ def _read_money(p: Parsed, t: str) -> str:
         p.min_rating = min(5.0, float(m.group(1) or m.group(2)))
         t = t.replace(m.group(0), " ; ")
     m = (re.search(rf"\b(?:between|from)\s+(?:rs\s*)?\d{{2,6}}\s*(?:rs\s*)?(?:and|to|-)\s*{amount}", t)
-         or re.search(r"\b(?:under|below|less than|within|up ?to|max(?:imum)?(?: of)?|at most|(?:not|no) (?:more than|above|over|"
+         or re.search(r"\b(?:under|below|less than|within|up ?to|max(?:imum)?(?: of)?|at most|(?:not|no|can'?t(?: \w+)?|cannot(?: \w+)?|don'?t(?: \w+)?) (?:more than|above|over|"
                       r"beyond)|cheaper than|around|about|approx(?:imately)?|roughly|budget(?:\s*(?:is|of|:|hai|around))*|only have|"
                       rf"have only|spend)\s*{amount}", t)
          or re.search(rf"(?:\bfor\s+)?{amount}\s*(?:ke andar|se kam|tak|ke neeche|or less|or under|max(?:imum)?|only|budget|"
@@ -635,7 +649,7 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
             n = _num(next(g for g in less.groups()[:3] if g))
             p.qty_edit = Edit("add", -n, _target(less.group(4), menu))
             cut(less)
-        elif more:
+        elif more and not re.search(r"\b(?:dish|thing|item)(?:es|s)?\b", more.group(4) or ""):  # "one more dish" is a new one
             n = _num(more.group(1)) if more.group(1) else 2 if more.group(2) else 1
             p.qty_edit = Edit("add", n, _target(more.group(4), menu))
             cut(more)
@@ -682,6 +696,9 @@ def _read_edits(p: Parsed, t: str, menu: Catalog) -> str:
         if m:
             p.swap = True
             goes = re.sub(r"\s+out$", "", m.group(1) or "")
+            part = re.match(rf"(?:the |my )?{_N} (?!one\b)(?:of (?:the |my |those |these )?)?(?=[a-z])", goes)
+            if part:  # "change one of the dosas to a mysore dosa"
+                p.swap_count, goes = _num(part.group(1)), goes[part.end():]
             if goes and not _names_nothing(goes) and goes not in ("isko", "usko"):
                 p.swap_target = _target(goes, menu) or goes.strip()
             cut(m)
@@ -752,5 +769,5 @@ def _quantity_in(part: str, menu: Catalog) -> Optional[int]:
     m = re.search(rf"\b{_N}\b", part)
     if m:
         return _num(m.group(1)) or None
-    m = re.search(r"\bdo ([a-z]+)", part)  # Hinglish "do masala dosa" = two
+    m = re.search(r"\bdo (?:plates? )?([a-z]+)", part)  # Hinglish "do masala dosa" = two
     return 2 if m and stem(m.group(1)) in menu.by_stem else None
