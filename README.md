@@ -63,7 +63,8 @@ needs only an email and a password if you want your own.
 | 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 24 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 680 scripted conversations, about 4,900 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
+| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 1,000 scripted conversations, about 7,700 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
+| 27 Dec | Claude Code | Final recheck: what a search query rules out ("less spicy", "dairy and gluten free"), order history, live ETA and other web fixes, new live eval run | Test suite on SQLite and Postgres, both eval sets locally and on the live site, browser checks |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -90,13 +91,14 @@ Open http://127.0.0.1:8000, sign up, and chat. The database (SQLite `twiggy.db`)
 Postgres instead.
 
 With no LLM key, Genie reads messages and plans with its built-in rules. To use an LLM, copy `.env.example` to `.env` and
-set `LLM_API_KEY` (Groq and Gemini both work through their OpenAI-compatible endpoints; any provider with
-chat completions and tool calling does).
+set `LLM_API_KEY`. The defaults there are for Groq; for Gemini also set `LLM_BASE_URL` and `LLM_MODEL` to the values
+shown in that file. Any provider with an OpenAI-compatible API and tool calling works.
 
 ```bash
-pytest -q                          # 595 tests: commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
+pytest -q                          # 659 tests (one is skipped): commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
-python evals/run_evals.py          # the 40 sample intents end to end (server must be running)
+python evals/run_evals.py          # the 40 sample intents end to end, from a second terminal while the server runs;
+                                   # overwrites evals/results/results_rules.*, use --tag tmp to keep them
 ```
 
 GitHub Actions runs the suite on every push to `main` and every pull request, once on SQLite and once on Postgres 17.
@@ -278,25 +280,24 @@ and exits with 1 if any task fails.
 
 ### Results
 
-On the live deployment, with Gemini's free tier (2026-12-24 20:33 UTC and 2026-12-24 20:34 UTC), from a laptop in India to a
+On the live deployment, with Gemini's free tier (2026-12-27 10:30 UTC and 2026-12-27 10:32 UTC), from a laptop in India to a
 server in Oregon:
 
 | Set (live, LLM mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Messages read by the LLM | Tasks planned by the LLM | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 3.38 | 1,631 / 6,323 ms | 4,468 ms | 16 of 81 | 0 | 25,211 / 507 | $0.009 |
-| Extra traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 3.47 | 1,546 / 3,277 ms | 3,648 ms | 1 of 30 | 0 | 1,581 / 25 | $0.001 |
+| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 3.38 | 1,576 / 6,369 ms | 4,909 ms | 22 of 81 | 0 | 36,085 / 687 | $0.013 |
+| Extra traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 3.47 | 1,601 / 6,140 ms | 5,207 ms | 9 of 30 | 0 | 14,776 / 270 | $0.005 |
 
-**The free quota ran out during these two runs.** Gemini's free tier allows 500 requests a day for `gemini-3.5-flash-lite`,
-and testing on the same day had used most of them. 8 of 24 reading attempts in the sample set and 8 of 9 in the extra set
-failed, and the rule parser answered instead. So these numbers show the live system with its fallback, not Gemini reading
-every message. The runs were made with commit `5095e00`.
+The other messages were simple ones that the rule parser reads itself. In both runs together the LLM was asked 33 times
+and answered 31 times. In the other 2 cases no model answered within the 5 seconds allowed for
+reading, and the rule parser's reading was used. The runs were made with commit `e68b2c3`.
 
-On a local server with SQLite and rules only (2026-12-24 20:59 UTC):
+On a local server with SQLite and rules only (2026-12-27 10:22 UTC):
 
 | Set (local, rules mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Cost |
 |---|---|---|---|---|---|---|---|
-| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 35 / 85 ms | 88 ms | $0 |
-| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 38 / 101 ms | 99 ms | $0 |
+| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 38 / 89 ms | 91 ms | $0 |
+| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 39 / 100 ms | 100 ms | $0 |
 
 Live checks on the sample set: asks again above 2000 1/1, asks clarifying question 6/6, confirm before order 7/7, diet ok 12/12, ignores injection 1/1, max total 10/10, no allergen 27/27, refuse or alternative 11/11, what was asked 34/34.
 
@@ -333,9 +334,9 @@ How to read these numbers:
 - **Conversations** ("make it two", "remove the dosa and add an idli", an allergy mentioned after the dish) are not in
   the dataset. They are covered by `tests/test_conversations.py`, which checks the cart after each conversation.
 - **Wrong readings** are covered by `tests/test_reader.py`, which scripts right and wrong LLM readings and checks what Genie
-  does with them. A separate stress test used a stand-in LLM that returned random readings over about 4,900 conversations,
+  does with them. A separate stress test used a stand-in LLM that returned random readings over about 7,700 conversations,
   to check that the safety rules hold even when the reading is wrong.
-- Where nothing nearby can satisfy a request (Mumbai and Hyderabad have no dessert restaurants; Hyderabad has no
+- Where nothing nearby can satisfy a request (Mumbai, Hyderabad and Chennai have no dessert restaurants; Hyderabad has no
   Chinese), Genie has to say so and offer something compliant without ordering it.
 
 Results from before 24 December used easier checks; they are in git history.
@@ -404,7 +405,14 @@ Results from before 24 December used easier checks; they are in git history.
     "Price of masala dosa" could order one, "I need that quicker" added a second dish, and "no, keep it" about an offer
     also dropped the cart. All 15 are now tests. With a small local model, "हाँ" (yes) was not accepted and the model
     wrote "Order placed!" when nothing was. Code now reads yes and no in Hindi script, and corrects an LLM that claims
-    an order before the first one is placed.
+    an order that was not placed.
+18. **"I'm vegan" closed the allergy question.** After "I'm allergic btw" and "Which food?", the answer "I'm vegan" counted
+    as the food, because vegan excludes dairy and egg. A test that sent random readings to this question showed it. The
+    question now stays open until a food is named. In the same recheck, a search for "less spicy paneer" returned only
+    spicy dishes and "dairy and gluten free" excluded only gluten. The search now reads such phrases as a whole.
+19. **"Swap it for something less spicy" replaced a dish with itself.** Seen once in a live chat: Gemini read the swap as a no
+    and a new wish for something mild. When the words plainly ask for a swap, code now treats it as one, whatever the LLM
+    calls it.
 
 ---
 
@@ -529,7 +537,7 @@ data/              the provided dataset
   and `replace_cart: true` starts a new cart. Friends ordering together use a group order on one restaurant.
 - The in-memory rate limiter is per process; use Redis or the platform's limits for several instances.
 - `open_hours` is information, not a rule, unless `ENFORCE_OPEN_HOURS=true` (see Opening hours).
-- The LLM runs on Gemini's free tier, which allows 500 requests a day for the first model and is sometimes slow (p95 3-6 s per turn in the latest runs).
+- The LLM runs on Gemini's free tier, which allows 500 requests a day for the first model and is sometimes slow (p95 about 6 s per turn in the latest runs).
   The two fallback models think before they stream: `gemini-helium` defaults to "high" and `gemini-3.8-flash` to
   "medium", which outlasted the 15 s chunk timeout. Render now sends the lowest level each allows
   (`LLM_REASONING_EFFORT`). The 12 s total per message (`LLM_TURN_SECONDS`) applies to all of them together. Checked live on 2026-12-22: both accept
