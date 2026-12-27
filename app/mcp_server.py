@@ -64,7 +64,7 @@ class TwiggyMCP(FastMCP):
         """Every failure is a JSON body {"code", "message"}, and an unknown search filter is an error: FastMCP drops
         arguments it doesn't know, which would silently ignore the filter."""
         aliases = ALIASES.get(name, {})
-        arguments = {k: v for k, v in arguments.items() if v is not None or k not in {*aliases, *aliases.values()}}  # null: not sent
+        arguments = {k: v for k, v in arguments.items() if v is not None}  # null: not sent
         for alias, real in aliases.items():
             if alias in arguments and real in arguments:
                 raise ToolError(json.dumps({"code": "INVALID_INPUT", "message": f"{alias} and {real} mean the same: send one."}))
@@ -133,7 +133,7 @@ async def _run(ctx: Context, fn, *args, **kwargs):
 @mcp.tool(annotations=READ)
 async def search_restaurants(
     ctx: Context,
-    query: Annotated[Optional[str], Field(description="Dish, cuisine or restaurant words, e.g. 'paneer biryani', 'dessert'")] = None,
+    query: Annotated[Optional[str], Field(max_length=commerce.MAX_QUERY_CHARS, description="Dish, cuisine or restaurant words, e.g. 'paneer biryani', 'dessert'")] = None,
     cuisine: Annotated[Optional[str], Field(description="South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Seafood or Desserts")] = None,
     veg_only: Annotated[bool, Field(description="Only vegetarian dishes")] = False,
     max_price: Annotated[Optional[int], Field(ge=1, description="Max price of one dish in rupees")] = None,

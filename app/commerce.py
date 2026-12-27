@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import config
 from .db import session_scope
-from .geo import CITY_CENTERS, eta_minutes, normalize_city, road_km, travel_minutes
+from .geo import eta_minutes, normalize_city, road_km, travel_minutes
 from .guardrails import (
     ALLERGEN_WORDS,
     check_dish,
@@ -59,8 +59,8 @@ from .security import new_id
 from .text import fix_spelling, stem
 
 IST = timezone(timedelta(hours=5, minutes=30))
-STATUS_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 CANCELLABLE = {"PLACED", "ACCEPTED"}
+MAX_QUERY_CHARS = 500
 
 
 class CommerceError(Exception):
@@ -170,6 +170,15 @@ _STOPWORDS = {
     "under", "below", "less", "than", "rs", "inr", "minutes", "mins", "min", "good", "nice", "best", "tasty",
     "restaurant", "restaurants", "place", "places", "near", "nearby", "kuch", "chahiye", "dedo", "do",
     "that", "which", "but", "it", "should", "be", "has", "have", "arrive", "arrives", "arriving", "deliver", "delivered", "within", "no", "not", "without", "free", "only", "delivery",
+    *"""people person persons family friends office home party one two three four five six seven eight nine ten couple
+    plate plates portion portions top rated popular famous favourite favorite cheap cheapest affordable budget price
+    rupee rupees fast fastest quick quickly asap now today tonight there here around at by about hungry craving feel
+    feeling eat eating have having lets let us we our you your send bring buy make looking search suggest recommend
+    recommended whatever whichever they them their this these those all every everything menu options available also
+    just really very too more most delicious yummy amazing great could will may what whats where except product
+    products zyada ek teen char paanch log logo logon mujhe humein hume hum khana khane khaana hai hain ka ke ki ko se
+    mein koi bhi aur acha accha achha achi acchi sasta sasti saste wala wali wale bhejo mangao mangwao mangana karo
+    kardo karna karna de dena dijiye lao dikhao batao aaj abhi jaldi liye chaiye chahie bhai yaar""".split(),
 }
 
 _TAGS = [
@@ -186,44 +195,86 @@ _TAGS = [
 
 
 # Words in the query that rule a food out: "no dairy", "without dairy or peanuts", "do not include egg", "dairy and gluten
-# free", "peanut allergy". _LABELS are never asked for; "paneer" and "egg" can start a dish: "no peanuts, paneer biryani".
+# free", "peanut allergy", "anything but butter chicken". _LABELS are never asked for; "paneer" and "egg" can start a
+# dish: "no peanuts, paneer biryani".
 _WORD = r"(?:tree[ -])?[a-z]+"
 _ALLERGEN = r"(?:tree[ -]?)?(?:" + "|".join(sorted(ALLERGEN_WORDS, key=len, reverse=True)) + r")s?"
 _LABELS = r"(?:dairy|lactose|milk|gluten|wheat|maida|soya?|(?:tree[ -]?)?nuts?|peanuts?|groundnuts?|cashews?|almonds?|shellfish)"
 _LIST_GOES_ON = rf"(?:no\s+)?(?:{_LABELS}\b(?!\s+chikki)|{_ALLERGEN}\b(?!\s+(?!(?:or|and|nor|but|please|under|below|in|for|with)\b)[a-z]))"
+_LEAD_IN = r"(?:(?:be|any|added|too|very|so|more|include|includ?ing|contain(?:ing)?|with|(?:dishes|food|items|things) (?:with|containing))\s+)*"
+_ALL_BUT = r"\b(?:(?:all|(?:any|every)(?:thing|where)?(?: (?:dish|food|item|cuisine|restaurant|place))?) but|except(?: for)?|other than|apart from)\s+"
+_NAME_WORD = r"(?!(?:or|and|nor|but|for|with|without|in|under|please|near|that|which|from|at|to|no|not|nothing|less|make|it|should|i|we)\b|[a-z]+[- ](?:free|allerg|intoleran))[a-z]+"
+_NAME = rf"{_NAME_WORD}(?:\s+{_NAME_WORD})*"
 _UNWANTED = re.compile(
-    r"\b(?:no|nothing|not|without|zero|avoid|exclud(?:e|ing)|free of|allergic to|(?:do not|don'?t|doesn'?t) (?:include|add|want|have|contain))\s+"
-    r"(?:(?:be|any|added|too|very|so|more|include|includ?ing|contain(?:ing)?|with|(?:dishes|food|items|things) (?:with|containing))\s+)*"
-    rf"({_WORD}(?:\s+(?:or|nor)\s+(?:no\s+)?{_WORD}|(?:\s*,\s*|\s+and\s+){_LIST_GOES_ON})*)"
+    r"\b(?:no|nothing|not|without|bina|zero|avoid|exclud(?:e|ing)|free of|allergic to|(?:do not|don'?t|doesn'?t) (?:include|add|want|have|contain))\s+"
+    rf"{_LEAD_IN}({_WORD}(?:\s+(?:or|nor)\s+(?:no\s+)?{_WORD}|(?:\s*,\s*|\s+and\s+){_LIST_GOES_ON})*)"
+    rf"|{_ALL_BUT}{_LEAD_IN}({_NAME}(?:\s+(?:or|and|nor)\s+{_NAME}|\s*,\s*{_LIST_GOES_ON})*)"
     rf"|\b((?:{_LABELS}\s*,\s*|(?:{_LABELS}|eggs?)\s+(?:and|or)\s+)*{_WORD})[- ]free\b(?!\s+(?:delivery|of))"
     rf"|\b((?:{_ALLERGEN}(?:\s*,\s*|\s+(?:and|or)\s+))*{_ALLERGEN})[- ](?:allerg(?:y|ies|ic)|intoleran(?:t|ce))\b", re.I)
-_NOT_SPICY = re.compile(r"\b(?:(?:less|non|nothing|never|(?:not|isn'?t|nothing)(?: (?:be|too|very|so|that|really|overly))+)[ -]+(?:spicy|hot)|mild(?:er)?)\b", re.I)
+_HOT = r"(?:spicy|spices?|hot|teekh[aie]|tikh[aie]|mirchi?)"
+_NOT_SPICY = re.compile(
+    r"\b(?:(?:less|low|no|non|without|zero|kam|bina|nothing|never|(?:not|isn'?t|nothing)(?: (?:be|too|very|so|that|much|really|overly))+)"
+    rf"[ -]+{_HOT}|mild(?:er)?|{_HOT} (?:nahin?|mat|na|kam))\b", re.I)
 _NO_ONION_GARLIC = re.compile(r"\b(?:no|without) onions?(?:\s*(?:,|/|&|and|or|nor)?\s*(?:no )?)garlic\b", re.I)
+_NOTHING_BUT = re.compile(r"\b(?:nothing|(?:not|don'?t) (?:want |need |eat )?anything) (?:but|except|other than)\b", re.I)
 
 
 def _unwanted(query: str) -> tuple[str, list[str], set[str]]:
     """"peanut free dessert" asks for a dessert, not for peanuts. Returns the query without what it rules out, the
-    allergens among that, and the other words ("biryani without chicken")."""
-    query = _NO_ONION_GARLIC.sub("jain", _NOT_SPICY.sub("not spicy", query))
+    allergens among that, and the other foods ("biryani without chicken", "anything but masala dosa")."""
+    query = _NOTHING_BUT.sub("only", _NO_ONION_GARLIC.sub("jain", _NOT_SPICY.sub("not spicy", query)))
     allergens, others = [], set()
     for m in _UNWANTED.finditer(query):
-        for word in re.split(r"\s*,\s*|\s+(?:or|and|nor)\s+", next(g for g in m.groups() if g).lower()):
-            word = word.removeprefix("no ")
+        foods = re.split(r"\s*,\s*|\s+(?:or|and|nor)\s+", next(g for g in m.groups() if g).lower())
+        for food in foods:
+            food = " ".join(w for w in food.split() if w not in _STOPWORDS)
             try:
-                allergens += normalize_allergens([word])
+                allergens += normalize_allergens([food])
             except ValueError:
-                others |= set(_tokens(word))
-    return _UNWANTED.sub(" ", query).strip(" ,.!?"), allergens, others
+                if " " in food and not set(_tokens(food)) <= _food_words():
+                    foods += food.split()  # not one dish: "peanut stuff" still rules out peanuts
+                else:
+                    others.add(" ".join(_tokens(food)))
+    return _UNWANTED.sub(" ", query).strip(" ,.!?"), allergens, others - {""}
 
 
-_UP_TO = r"\b(?:under|below|within|less than|cheaper than|up ?to|at most|max(?:imum)?|(?:no|not) more than)\s*"
-_MAX_MINUTES = re.compile(rf"(?:{_UP_TO}|\bin )(\d{{1,3}})\s*(?:minutes?|mins?)\b", re.I)
-_MAX_PRICE = re.compile(rf"{_UP_TO}(?:₹|rs\.?|inr)?\s*(\d{{2,5}})\b(?!\s*(?:stars?|km|people|persons))", re.I)
+_RS = r"(?:₹|rs\.?|inr|rupees?)"
+_NUM = r"(?:\d{2,5}|\d{1,2},\d{3})(?!\d)"
+_TO = r"\s*(?:-|–|to)\s*"
+_UP_TO = r"\b(?:under|below|within|less than|cheaper than|up ?to|at most|max(?:imum)?|budget(?: is| of)?|(?:no|not) (?:more than|over|above))[\s:]*"
+_AT_LEAST = r"\b(?:(?:no|not) (?:less than|cheaper than|under|below)|more than|over|above|at least|min(?:imum)?)\s*"
+_HOURS = re.compile(r"(?<!and a )\bhalf (?:an? )?(?:hour|hr)\b|\baadhe? ghante\b|(?<!\.)\b(an|one|[1-9])\s*(?:hours?|hrs?)\b")
+# Group 1 is set for a lower limit, which no filter covers: "not less than 200" must not become a maximum.
+_MAX_MINUTES = re.compile(
+    rf"(?:(?!{_UP_TO})({_AT_LEAST})|{_UP_TO}|\bin\s+)?(?:\bbetween\s+\d{{1,3}}\s*and\s*|\b\d{{1,3}}{_TO})?"
+    r"\b(\d{1,3})[\s-]*(?:minutes?|mins?)\b(?!\s*\d)")
+_MAX_PRICE = re.compile(
+    rf"(?:(?!{_UP_TO})({_AT_LEAST})|{_UP_TO}(?:{_RS}?\s*{_NUM}\s*{_RS}?{_TO})?|\bbetween\s+{_RS}?\s*{_NUM}\s*{_RS}?(?:{_TO}|\s*and\s*)"
+    rf"|(?:{_RS}\s*{_NUM}|\b\d{{3,5}})\s*{_RS}?{_TO}){_RS}?\s*({_NUM})\s*(?:{_RS}|/-)?"
+    r"(?!\s*(?:%|(?:stars?|km|people|persons?|k?cals?|calories?|g|gms?|grams?|kg|ml|pieces?|pcs|minutes?|mins?)\b))"
+    rf"|{_RS}?\s*\b({_NUM})\s*{_RS}?\s*(?:or (?:less|under|below)|max(?:imum)?|budget|tak|ke andar|se kam)\b")
 
 
 def _tokens(text: str) -> list[str]:
     text = re.sub(r"\bnon[- ]?veg(?:etarian)?\b", "nonveg", fix_spelling(text))
+    text = re.sub(r"['’](?:s|d|m|ll|ve|re)\b", "", text)
     return [stem(t) for t in re.findall(r"[a-z]+", text) if t not in _STOPWORDS]
+
+
+def _city_of(word: str) -> Optional[str]:
+    try:
+        return normalize_city(word)
+    except ValueError:
+        return None
+
+
+@lru_cache(maxsize=1)
+def _places() -> tuple[re.Pattern, frozenset]:
+    """(a restaurant name followed by any number, the full names in the catalog), cached like _food_words."""
+    with session_scope() as db:
+        names = frozenset(n.lower() for n in db.scalars(select(Restaurant.name)))
+    brands = "|".join(sorted({re.escape(n.rsplit(" ", 1)[0]) for n in names}, key=len, reverse=True))
+    return re.compile(rf"((?:{_ALL_BUT}|\b(?:not|avoid)\s+)(?:(?:from|at)\s+)?)?\b({brands})\s*(?:no\.?|number|#|-)?\s*(\d+)\b"), names
 
 
 @lru_cache(maxsize=1)
@@ -245,7 +296,7 @@ def _haystack(d: Dish, r: Restaurant) -> set[str]:
     if r.cuisine == "Desserts":
         words += " dessert sweet"
     if d.spice_level >= 4:
-        words += " spicy hot teekha"
+        words += " spicy hot teekha teekhi tikha tikhi"
     if d.veg_type == "veg":
         words += " veg vegetarian" + (" jain" if d.jain_friendly else "")
     return set(_tokens(words))
@@ -271,16 +322,29 @@ def search_restaurants(
     limit: int = 10,
 ) -> SearchOut:
     city_name = normalize_city(city) if city else user.city
-    asked = query or ""
+    asked = " ".join(fix_spelling(query or "").split())
+    place_rx, place_names = _places()
+    places, other_places = set(), set()
+
+    def take_place(m: re.Match) -> str:
+        name = f"{m[2]} {m[3]}"
+        if name not in place_names:
+            return m[0]
+        (other_places if m[1] else places).add(name)
+        return " "
+
+    asked = place_rx.sub(take_place, asked)  # before the limits: the number in a name is not one
+    asked = _HOURS.sub(lambda m: f"{60 * int(m[1]) if (m[1] or '').isdigit() else 60 if m[1] else 30} minutes", asked)
     in_words = {}  # "spicy veg under 300 in 30 minutes" without the matching arguments
     for name, given, rx in (("max_eta_minutes", max_eta_minutes, _MAX_MINUTES), ("max_price", max_price, _MAX_PRICE)):
-        m = rx.search(asked)
-        if m and given is None and int(m.group(1)):
-            in_words[name] = int(m.group(1))
-        asked = rx.sub(" ", asked)
+        found = [int(next(g for g in m.groups() if g).replace(",", "")) for m in rx.finditer(asked) if not m[1]]
+        if found and given is None and found[0]:
+            in_words[name] = found[0]
+        asked = rx.sub(lambda m: m[0] if m[1] else " ", asked)
+    unknown_place = place_rx.search(asked)  # "Spice House 7" when there is only a 64
     max_price, max_eta_minutes = in_words.get("max_price", max_price), in_words.get("max_eta_minutes", max_eta_minutes)
     wanted, unwanted, avoid = _unwanted(asked)
-    q_tokens = _tokens(wanted)
+    q_tokens = _tokens(re.sub(r"(?:\bnew )?[a-z]+", lambda m: " " if _city_of(m[0]) == city_name else m[0], wanted.lower()))
     if {"veg", "vegetarian"} & set(q_tokens) and "nonveg" not in q_tokens:
         veg_only = True  # "veg biryani" must never return a chicken biryani as a close match
     extra = normalize_allergens([*(exclude_allergens or []), *unwanted])
@@ -294,8 +358,11 @@ def search_restaurants(
     ).all()
 
     hidden = 0
+    words_known = not q_tokens and (not places or any(r.name.lower() in places for r in rows))
     candidates = []  # (restaurant, dist, [(score, dish)])
     for r in rows:
+        if (places and r.name.lower() not in places) or r.name.lower() in other_places:
+            continue
         if not include_closed and not _restaurant_open(r):
             continue
         if open_by_schedule_only and not schedule_status(r)[0]:
@@ -311,9 +378,16 @@ def search_restaurants(
         name_hit = names_a_place and set(q_tokens) <= set(_tokens(r.name))
         matched = []
         for d in r.dishes:
+            hay = _haystack(d, r)
+            score = 1.0
+            if q_tokens and not name_hit:
+                score = sum(1 for t in q_tokens if t in hay) / len(q_tokens)
+                if score == 0 and not places:
+                    continue
+            words_known = words_known or score == 1
             if veg_only and d.veg_type != "veg":
                 continue
-            if avoid & _haystack(d, r):
+            if any(set(food.split()) <= hay for food in avoid):
                 continue
             if max_price is not None and d.price > max_price:
                 continue
@@ -323,12 +397,6 @@ def search_restaurants(
                 continue
             if max_eta_minutes is not None and eta_minutes(d.prep_minutes, dist) > max_eta_minutes:
                 continue
-            score = 1.0
-            if q_tokens and not name_hit:
-                hay = _haystack(d, r)
-                score = sum(1 for t in q_tokens if t in hay) / len(q_tokens)
-                if score == 0:
-                    continue
             if check_dish(d, user.diet, blocked_allergens):
                 hidden += 1
                 continue
@@ -337,19 +405,22 @@ def search_restaurants(
             candidates.append((r, dist, matched))
 
     note = ""
-    exact_match = True
+    exact_match = words_known
     if q_tokens:
         exact = [(r, dist, [(s, d) for s, d in m if s >= 1.0]) for r, dist, m in candidates]
         exact = [c for c in exact if c[2]]
         if exact:
             candidates = exact
         else:
-            candidates = [(r, dist, [(s, d) for s, d in m if s >= 0.5]) for r, dist, m in candidates]
+            candidates = [(r, dist, [(s, d) for s, d in m if s >= 0.5 or places]) for r, dist, m in candidates]
             candidates = [c for c in candidates if c[2]]
             if candidates:
                 exact_match = False
                 note = "No exact match for the query; showing close matches."
 
+    if unknown_place and candidates:
+        exact_match = False
+        note = "No restaurant here has that name and number; showing close matches."
     if (query or "").strip() and not re.search(r"[a-z]", (query or "").lower()):
         exact_match = False
         note = "The query has no words in Latin letters, so it was not used."
@@ -385,7 +456,13 @@ def search_restaurants(
     else:
         hits.sort(key=lambda h: (-(h.rating + best_score(h)) / 2, h.min_eta_minutes or 999))
 
-    if not hits and not note:
+    if not hits and not note and hidden:
+        reasons = [f"diet ({user.diet})"] * (user.diet != "nonveg")
+        reasons += [f"allergens to avoid ({', '.join(blocked_allergens)})"] * bool(blocked_allergens)
+        note = f"Everything that matched was hidden because of the user's {' and '.join(reasons)}."
+    elif not hits and not note and not exact_match:
+        note = f"Nothing in {city_name} matches the words of the query."
+    elif not hits and not note:
         note = "Nothing matched every filter. Try relaxing price, ETA or spice."
     filters = {k: v for k, v in dict(
         query=query, cuisine=cuisine, veg_only=veg_only or None, max_price=max_price, min_rating=min_rating,
@@ -815,32 +892,3 @@ def sync_active_orders(db: Session) -> list[str]:
         if o.status not in ("DELIVERED", "CANCELLED"):
             _watch(o)
     return changed
-
-
-# --------------------------------------------------------------------------- preference memory
-
-def usual_order(db: Session, user: User) -> Optional[dict]:
-    """The user's most frequent restaurant and dishes from delivered or in-flight orders."""
-    orders = db.scalars(
-        select(Order).where(Order.user_id == user.id, Order.status != "CANCELLED").order_by(Order.placed_at.desc()).limit(50)
-    ).all()
-    if not orders:
-        return None
-    by_rest: dict[str, int] = {}
-    for o in orders:
-        by_rest[o.restaurant_id] = by_rest.get(o.restaurant_id, 0) + 1
-    rid = max(by_rest, key=lambda k: (by_rest[k], k))
-    dish_counts: dict[str, dict] = {}
-    for o in orders:
-        if o.restaurant_id != rid:
-            continue
-        for it in o.items:
-            entry = dish_counts.setdefault(it["dish_id"], {"dish_id": it["dish_id"], "name": it["name"], "times": 0, "quantity": it["quantity"]})
-            entry["times"] += 1
-    r = db.get(Restaurant, rid)
-    top = sorted(dish_counts.values(), key=lambda e: -e["times"])[:3]
-    return {"restaurant_id": rid, "restaurant_name": r.name if r else rid, "orders": by_rest[rid], "dishes": top}
-
-
-def default_location(city: str) -> tuple[float, float]:
-    return CITY_CENTERS[city]

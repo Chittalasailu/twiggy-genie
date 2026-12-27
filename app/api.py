@@ -141,7 +141,7 @@ def api_eval_token(body: EvalTokenIn, request: Request, db: Session = DbDep):
 
 @router.get("/restaurants")
 def api_search(
-    query: Optional[str] = None, cuisine: Optional[str] = None, veg_only: bool = False,
+    query: Optional[str] = Query(default=None, max_length=commerce.MAX_QUERY_CHARS), cuisine: Optional[str] = None, veg_only: bool = False,
     max_price: Optional[int] = Query(default=None, ge=1), min_rating: Optional[float] = Query(default=None, ge=0, le=5),
     max_eta_minutes: Optional[int] = Query(default=None, ge=1), min_spice: Optional[int] = Query(default=None, ge=0, le=5),
     max_spice: Optional[int] = Query(default=None, ge=0, le=5), exclude_allergens: Optional[str] = None,
