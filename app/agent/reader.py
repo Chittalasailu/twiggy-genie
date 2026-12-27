@@ -208,6 +208,11 @@ def to_parsed(form: dict, rules: Parsed, seen: Optional[set[str]]) -> Parsed:
             p.asks_cancel = True  # not sure enough to cancel: Genie names the order and says how
     p.whole_cart = intent in ("change", "limits_only") and not (p.is_edit or p.names_food)
     p.deny = intent == "decline"
+    if (rules.swap and not (rules.names_food or p.names_food or p.option) and (intent == "add" or not p.is_edit)
+            and intent in ("order", "add", "change", "accept", "decline", "limits_only", "other")):
+        # "swap it for something less spicy", read as a no and a new wish: the words say what to do with the cart.
+        p.swap, p.less_spicy, p.more_spicy, p.cheaper = True, rules.less_spicy, rules.more_spicy, rules.cheaper
+        p.deny = p.accepts = p.add_more = p.limits_only = p.whole_cart = False
     p.wants_track, p.wants_cart, p.wants_clear = intent == "track_order", intent == "show_cart", p.wants_clear or intent == "clear_cart"
     p.wants_usual, p.wants_last_order = intent == "usual", intent == "repeat_last_order"
     p.wants_address_change = intent == "change_address"

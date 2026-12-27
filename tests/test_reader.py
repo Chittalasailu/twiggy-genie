@@ -599,3 +599,21 @@ def test_vegan_is_no_answer_to_the_allergy_question(base_url, make_user):
 def test_a_diet_said_instead_of_the_allergy_cleans_the_cart(base_url, make_user):
     outs, cart, _ = talk(base_url, make_user, ["dabeli", "I have an allergy", "I am jain"], city="Mumbai")
     assert not cart and "allergy" in outs[2]["reply"]
+
+
+@pytest.mark.parametrize("intent", ["order", "add", "change", "accept", "decline", "limits_only", "other"])
+@pytest.mark.parametrize("message", ["actually swap it for something less spicy", "swap the paneer for something less spicy"])
+def test_a_plain_swap_is_a_swap_whatever_the_llm_calls_it(talks, intent, message):
+    first = "kadai paneer" if "paneer" in message else "2 mysore dosa"
+    outs, cart, _ = talks((first, None), (message, {"intent": intent, "spice": "mild"}))
+    assert "Swapped" in outs[1]["reply"] and len(cart) == 1 and sum(cart.values()) == (1 if "paneer" in message else 2)
+
+
+def test_an_allergy_the_user_never_named_does_not_answer_the_question(talks):
+    asked = ("I have allergies", {"intent": "limits_only", "allergy_food_unknown": True})
+    outs, cart, _ = talks(asked, ("I'm vegan", {"intent": "limits_only", "allergies": ["fish"]}), ("peanut", None), ("peanut chikki", None))
+    assert "Which food" in outs[1]["reply"] and not cart
+    outs, cart, _ = talks(asked, ("kiwis mate", {"intent": "limits_only", "allergies": ["kiwi"]}), ("masala dosa", None))
+    assert "Which food" not in outs[1]["reply"] and cart
+    outs, cart, _ = talks(asked, ("the penuts ones", {"intent": "limits_only", "allergies": ["peanuts"]}), ("lemon rice", None))
+    assert not cart

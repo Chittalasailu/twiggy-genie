@@ -15,6 +15,7 @@ Layering (outside in):
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import re
 import time
@@ -358,6 +359,10 @@ async def allergy_answered(turn: Turn) -> bool:
         return True  # none of these can order anything, and the question stays open
     vegan = {"dairy", "egg"} if VEGAN.search(said) and not allergy_words(said) else set()  # a diet, not the answer
     stated = set(p.allergens) - vegan or p.avoid_always or p.avoid or p.unchecked_allergy  # "I'm allergic to milk", "no nuts"
+    if turn.with_answer and said.isascii() and not (allergy_words(said) or set(parse(said).allergens) - vegan):
+        heard = words(" ".join([*p.allergens, *p.avoid_always, *p.avoid, p.unchecked_allergy or ""]).replace("_", " "))
+        if not any(difflib.get_close_matches(w, words(said), cutoff=0.7) for w in heard):
+            stated = None  # the LLM named a food the user didn't
     foods = [*allergy_words(said), *([p.dish_query] if p.dish_query else [i.dish for i in p.items])]  # "it's milk", "fish"
     none = (r"(?:(?:oh|sorry|actually|no|nope|nah|nahi|nahin|none|nothing|there is none)\b[\s,.!]*)+"
             r"|.*\b(?:no|not|don'?t have(?: any| an| a)?) (?:food )?allerg\w*\b(?! to)[^,.]*[\s,.!]*(?:sorry)?[\s.!]*")
