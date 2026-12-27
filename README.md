@@ -95,7 +95,7 @@ set `LLM_API_KEY`. The defaults there are for Groq; for Gemini also set `LLM_BAS
 shown in that file. Any provider with an OpenAI-compatible API and tool calling works.
 
 ```bash
-pytest -q                          # 745 tests (one is skipped): commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
+pytest -q                          # 747 tests (one is skipped): commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end, from a second terminal while the server runs;
                                    # overwrites evals/results/results_rules.*, use --tag tmp to keep them

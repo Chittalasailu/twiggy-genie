@@ -339,7 +339,9 @@ def _read_food(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]) -
 def _read_question(p: Parsed, form: dict, rules: Parsed) -> None:
     p.question, p.asks_cancel = True, rules.asks_cancel
     p.asks = [_TOPIC[t] for t in _list(form.get("topics")) if t in _TOPIC] or list(rules.asks)
-    p.asked_allergens = _labelled(_list(form.get("asked_ingredients")))
+    p.asked_allergens = _labelled(_list(form.get("asked_ingredients"))) or list(rules.asked_allergens)
+    if not p.names_food and rules.asks:  # the form left out which dishes the question is about
+        p.dish_query, p.items = rules.dish_query, list(rules.items)
     n = _positive(form.get("what_if_quantity"))
     p.what_if = Edit("set", n, None) if n else None
     if p.asked_allergens and "contents" not in p.asks:
@@ -381,6 +383,10 @@ def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]
     if "*" in removed:
         p.wants_clear, removed = True, []
     p.remove_targets = removed
+    p.swap_count = rules.swap_count
+    for e in [e for e in edits if goes and e.target == goes and (rules.swap_count or e.op == "add" and e.n < 0)]:
+        edits.remove(e)  # "change one of the dosas", said twice: one less dosa, and a swap
+        p.swap_count = p.swap_count or -e.n
     p.qty_edit, p.qty_edits = edits[0] if edits else None, edits if len(edits) > 1 else []
     style = form.get("swap_style")
     p.less_spicy, p.more_spicy, p.cheaper = style == "less_spicy", style == "more_spicy", style == "cheaper"
@@ -389,7 +395,7 @@ def _read_changes(p: Parsed, form: dict, rules: Parsed, seen: Optional[set[str]]
         p.new_cart = p.order_words = True
         return
     p.swap = bool(form.get("swap_out") or style == "different" or p.elsewhere or (p.cheaper and p.names_food)) and not keep
-    p.swap_target, p.swap_count = None if goes == "*" else goes, rules.swap_count
+    p.swap_target = None if goes == "*" else goes
     p.add_more = p.names_food and not p.swap and (rules.add_more or not (p.less_spicy or p.more_spicy or p.cheaper))
     if not (p.is_edit or p.names_food or keep):
         p.cheaper, p.less_spicy, p.more_spicy = p.cheap, p.spice == "mild", p.spice == "hot"

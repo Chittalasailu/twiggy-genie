@@ -189,6 +189,10 @@ class Parsed:
         return bool(self.dish_query or self.items or self.cuisine or self.category or self.restaurant_query)
 
     @property
+    def dish_names(self) -> list[str]:
+        return [i.dish for i in self.items] or ([self.dish_query] if self.dish_query else [])
+
+    @property
     def diet_only(self) -> bool:
         """"veg only please" is about everything in the cart; "veg biryani" and "make the veg one 2" are about one dish."""
         if self.by_llm:

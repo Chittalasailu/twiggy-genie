@@ -1,5 +1,6 @@
 """The LLM reads messages. These tests script its reading, right and wrong, and check what Genie does with it."""
 import json
+import re
 
 import pytest
 
@@ -639,11 +640,13 @@ def test_a_label_question_is_not_an_allergy(talks, form):
 def test_a_question_leaves_the_cart_alone(talks, question):
     out, cart, _ = talks(("medu vada", None), (question, None), city="Bengaluru")
     assert out[-1]["outcome"] == "info" and cart == {"Medu Vada": 1}
+    assert re.search("• (Butter Chicken|Masala Dosa|Lemon Rice)", out[-1]["reply"])  # not an answer about the medu vada
 
 
-def test_prices_of_two_dishes_are_not_an_order(talks):
-    form = {"intent": "ask", "topics": ["price"], "dishes": [{"dish": "masala dosa"}, {"dish": "idli"}]}
-    out, cart, _ = talks(("compare masala dosa and idli prices", form), city="Bengaluru")
+@pytest.mark.parametrize("dishes", [[{"dish": "masala dosa"}, {"dish": "idli"}], []])
+def test_prices_of_two_dishes_are_not_an_order(talks, dishes):
+    form = {"intent": "ask", "topics": ["price"], "dishes": dishes}
+    out, cart, _ = talks(("show me lemon rice", None), ("compare masala dosa and idli prices", form), city="Bengaluru")
     assert not cart and "Masala Dosa" in out[-1]["reply"] and "Idli" in out[-1]["reply"]
 
 
@@ -676,6 +679,9 @@ def test_one_more_is_the_same_dish(talks, said, form, expected):
 @pytest.mark.parametrize("said, form, expected", [
     ("change one of the dosas to a mysore dosa", None, {"Masala Dosa": 1, "Mysore Masala Dosa": 1}),
     ("change one of the dosas to a mysore dosa", {"intent": "change", "swap_out": "masala dosa", "dishes": [{"dish": "mysore dosa", "quantity": 1}]},
+     {"Masala Dosa": 1, "Mysore Masala Dosa": 1}),
+    ("change one of the dosas to a mysore dosa", {"intent": "change", "swap_out": "masala dosa", "dishes": [{"dish": "mysore dosa"}],
+                                                  "quantity_changes": [{"dish": "masala dosa", "change_by": -1}]},
      {"Masala Dosa": 1, "Mysore Masala Dosa": 1}),
     ("change the dosas to mysore dosa", None, {"Mysore Masala Dosa": 2})])
 def test_swap_only_as_many_as_asked(talks, said, form, expected):

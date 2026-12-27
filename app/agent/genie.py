@@ -197,7 +197,7 @@ async def handle(turn: Turn, mode: str) -> None:
         await turn.say("Your cart is empty. What would you like to eat?")
         return
     if p.asks and not p.is_edit:
-        in_cart = ((not p.dish_query or any(rules.is_dish(i, p.dish_query) for i in cart["items"]))
+        in_cart = (all(any(rules.is_dish(i, d) for i in cart["items"]) for d in p.dish_names)
                    and (not p.restaurant_query or words(p.restaurant_query) <= words(cart["restaurant_name"])))
         if cart["items"] and in_cart:
             await rules.answer(turn)
@@ -684,8 +684,8 @@ def asked_about(turn: Turn, offer: Optional[dict], options: list[dict]) -> list[
     if p.option:
         return [options[p.option - 1 if p.option > 0 else -1]] if -1 <= p.option <= len(options) and options else []
     the_list = re.search(r"\b(?:these|those|them|they|which|any)\b", p.text.lower()) or not turn.cart_now()["items"]
-    shown = offer["items"] if offer else options if p.dish_query or the_list else []
-    return [i for i in shown if rules.is_dish(i, p.dish_query)] if p.dish_query else shown
+    shown = offer["items"] if offer else options if p.dish_names or the_list else []
+    return [i for i in shown if any(rules.is_dish(i, d) for d in p.dish_names)] if p.dish_names else shown
 
 
 async def picked(turn: Turn, offer: Optional[dict], options: list[dict]) -> bool:

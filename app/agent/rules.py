@@ -767,7 +767,7 @@ async def answer(turn: Turn) -> None:
     turn.outcome = "info"
     res = await turn.call("get_menu", {"restaurant_id": cart["restaurant_id"]})
     facts = {d["id"]: d for d in res.data["dishes"]} if res.ok else {}
-    lines = [i for i in cart["items"] if p.dish_query and is_dish(i, p.dish_query)] or cart["items"]
+    lines = [i for i in cart["items"] if any(is_dish(i, d) for d in p.dish_names)] or cart["items"]
     rating = res.data["restaurant"]["rating"] if res.ok else None
     out = []
     if "eta" in p.asks:
