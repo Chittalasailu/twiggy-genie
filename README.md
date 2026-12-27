@@ -95,7 +95,7 @@ set `LLM_API_KEY`. The defaults there are for Groq; for Gemini also set `LLM_BAS
 shown in that file. Any provider with an OpenAI-compatible API and tool calling works.
 
 ```bash
-pytest -q                          # 659 tests (one is skipped): commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
+pytest -q                          # 745 tests (one is skipped): commerce rules, concurrency, guardrails, MCP over HTTP, conversations, message reading, LLM fallbacks
 TEST_DATABASE_URL=postgresql://user@host/emptydb pytest -q   # the same suite against Postgres
 python evals/run_evals.py          # the 40 sample intents end to end, from a second terminal while the server runs;
                                    # overwrites evals/results/results_rules.*, use --tag tmp to keep them
@@ -413,6 +413,11 @@ Results from before 24 December used easier checks; they are in git history.
 19. **"Swap it for something less spicy" replaced a dish with itself.** Seen once in a live chat: Gemini read the swap as a no
     and a new wish for something mild. When the words plainly ask for a swap, code now treats it as one, whatever the LLM
     calls it.
+20. **Gemini understood the question and the code had no answer.** "Does lemon rice have peanuts?" was read correctly, but
+    the code could only answer label questions about dishes in the cart, so it listed lemon rice without a word about
+    peanuts. "Is pav bhaji gluten free?" even made gluten an allergy for the rest of the chat. The evals missed both,
+    because none of their tasks asks a question. Questions about any dish, or about the list on screen, are now answered
+    from the menu labels and leave the cart alone. In the same round, "I don't like spicy food" no longer adds a mild dish.
 
 ---
 

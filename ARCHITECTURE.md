@@ -164,8 +164,9 @@ tool can change the address, which comes only from the profile.
    a request to act on; otherwise Genie says it didn't understand.
 
 Allergens and diet stated in chat stick for the whole session. Price, time and spice limits apply to the request
-they were said in, unless the LLM reads them as a statement of their own ("I can't handle heat"): then they hold for the
-session too.
+they were said in, unless they are a statement of their own ("I don't like spicy food", "from now on under 200"): then
+they hold for the session too and nothing is added. A question about a dish ("is pav bhaji gluten free?") is answered from
+the menu labels. It is not stored as an allergy and never changes the cart.
 
 ## Streaming and live updates
 
