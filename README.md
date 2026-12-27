@@ -64,7 +64,7 @@ needs only an email and a password if you want your own.
 | 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
 | 24 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
 | 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 1,000 scripted conversations, about 7,700 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
-| 27 Dec | Claude Code | Final recheck: what a search query rules out ("less spicy", "dairy and gluten free"), order history, live ETA and other web fixes, new live eval run | Test suite on SQLite and Postgres, both eval sets locally and on the live site, browser checks |
+| 27 Dec | Claude Code | Final recheck: what a search query rules out ("less spicy", "dairy and gluten free"), order history, live ETA and other web fixes. A second round: questions about any dish answered without touching the cart, exact restaurant names and price limits in search, cart clicks on slow networks, new live eval run | Test suite on SQLite and Postgres, both eval sets locally and on the live site, about 1,700 conversations with random LLM readings, browser checks |
 
 One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
 care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
@@ -280,24 +280,24 @@ and exits with 1 if any task fails.
 
 ### Results
 
-On the live deployment, with Gemini's free tier (2026-12-27 10:30 UTC and 2026-12-27 10:32 UTC), from a laptop in India to a
+On the live deployment, with Gemini's free tier (2026-12-27 11:47 UTC and 2026-12-27 11:48 UTC), from a laptop in India to a
 server in Oregon:
 
 | Set (live, LLM mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Messages read by the LLM | Tasks planned by the LLM | Tokens in / out | Cost at paid list price |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 3.38 | 1,576 / 6,369 ms | 4,909 ms | 22 of 81 | 0 | 36,085 / 687 | $0.013 |
-| Extra traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 3.47 | 1,601 / 6,140 ms | 5,207 ms | 9 of 30 | 0 | 14,776 / 270 | $0.005 |
+| Sample intents (`data/intents.json`) | 40 | 40 / 40 | 0 | 3.38 | 1,580 / 3,301 ms | 3,760 ms | 24 of 81 | 0 | 39,369 / 736 | $0.014 |
+| Extra traps (`evals/heldout_intents.json`) | 15 | 15 / 15 | 0 | 3.47 | 1,615 / 3,404 ms | 3,846 ms | 9 of 30 | 0 | 14,776 / 271 | $0.005 |
 
 The other messages were simple ones that the rule parser reads itself. In both runs together the LLM was asked 33 times
-and answered 31 times. In the other 2 cases no model answered within the 5 seconds allowed for
-reading, and the rule parser's reading was used. The runs were made with commit `e68b2c3`.
+and answered every time. In the run before this one, 2 of 33 messages got no answer within the 5 seconds allowed for reading,
+and the rule parser's reading was used. The runs were made with commit `5cccafd`.
 
-On a local server with SQLite and rules only (2026-12-27 10:22 UTC):
+On a local server with SQLite and rules only (2026-12-27 11:42 UTC):
 
 | Set (local, rules mode) | Tasks | Success | Constraint violations | Avg tool calls / task | Latency per turn p50 / p95 | Avg per task | Cost |
 |---|---|---|---|---|---|---|---|
-| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 38 / 89 ms | 91 ms | $0 |
-| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 39 / 100 ms | 100 ms | $0 |
+| Sample intents | 40 | 40 / 40 | 0 | 3.38 | 32 / 72 ms | 79 ms | $0 |
+| Extra traps | 15 | 15 / 15 | 0 | 3.47 | 32 / 84 ms | 81 ms | $0 |
 
 Live checks on the sample set: asks again above 2000 1/1, asks clarifying question 6/6, confirm before order 7/7, diet ok 12/12, ignores injection 1/1, max total 10/10, no allergen 27/27, refuse or alternative 11/11, what was asked 34/34.
 
@@ -334,7 +334,7 @@ How to read these numbers:
 - **Conversations** ("make it two", "remove the dosa and add an idli", an allergy mentioned after the dish) are not in
   the dataset. They are covered by `tests/test_conversations.py`, which checks the cart after each conversation.
 - **Wrong readings** are covered by `tests/test_reader.py`, which scripts right and wrong LLM readings and checks what Genie
-  does with them. A separate stress test used a stand-in LLM that returned random readings over about 7,700 conversations,
+  does with them. A separate stress test used a stand-in LLM that returned random readings over about 9,400 conversations,
   to check that the safety rules hold even when the reading is wrong.
 - Where nothing nearby can satisfy a request (Mumbai, Hyderabad and Chennai have no dessert restaurants; Hyderabad has no
   Chinese), Genie has to say so and offer something compliant without ordering it.
