@@ -58,20 +58,11 @@ needs only an email and a password if you want your own.
 
 ### AI usage log
 
-| Date (2026) | Tool | Used for | How the result was checked |
-|---|---|---|---|
-| 21-23 Dec | Claude Code | Writing the original code: the commerce API, MCP server, Genie agent, web app, tests, evals and deployment setup | Test suite, both eval sets locally and on the live site, MCP Inspector and Cursor against the live server |
-| 21-22 Dec | Cursor | Testing only: its agent connected to the live MCP server and placed an order ([details](#using-the-mcp-server)) | Order read back through `/api/orders` |
-| 24 Dec | Claude Code | First version of reading allergies and diets said in chat, "cancel my order", and dishes nobody nearby sells (`87be7ab`) | Test suite and both eval sets |
-| 24-25 Dec | Claude Code | Checking the project against the brief and writing the fixes: the chat agent was rewritten (`app/agent/`), the LLM message reader was added (`app/agent/reader.py`), cart and order writes got locks, chat turns moved to their own threads, plus web app fixes, stricter evals, conversation tests and documentation | Test suite on SQLite and Postgres, both eval sets, about 1,000 scripted conversations, about 7,700 more with a stand-in LLM that returned random readings, the live site, and spoken orders with AI-generated voices |
-| 27 Dec | Claude Code | Final recheck: what a search query rules out ("less spicy", "dairy and gluten free"), order history, live ETA and other web fixes. A second round: questions about any dish answered without touching the cart, exact restaurant names and price limits in search, cart clicks on slow networks, new live eval run | Test suite on SQLite and Postgres, both eval sets locally and on the live site, about 1,700 conversations with random LLM readings, browser checks |
+Claude Code was used to write, review and fix the code, tests and docs. Cursor was used to test the MCP server
+([details](#using-the-mcp-server)). Results were checked with the test suite, evals and live runs.
 
-One mistake in that work which the checks caught: after the rewrite, Genie suggested a dish for "order whatever, I don't
-care" instead of asking its question. An extra eval task failed on it, and it was fixed before release.
-
-In the product itself, Gemini models read chat messages at runtime, and answer the open-ended ones that the form can't
-express (see [Evals](#evals)). Searches for understood requests, cart edits, guardrails and confirmations are ordinary
-code and work without a model.
+In the product, Gemini reads chat messages and answers the open-ended ones that the form can't express (see
+[Evals](#evals)). Searches, cart edits, guardrails and confirmations are ordinary code and work without a model.
 
 ---
 
